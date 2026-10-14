@@ -113,7 +113,7 @@ struct SimulatedSpeechGate {
 struct ShadowTokenAudit {
     struct ClosedStretch: Equatable {
         let span: CapturedTimeSpan
-        /// False for the stretch still in progress, which has no reopening yet.
+        /// False for a stretch that ran to the end of the run.
         let reopened: Bool
     }
 
@@ -144,7 +144,7 @@ struct ShadowTokenAudit {
     }
 
     /// Judges every pending token that ends by `settledThrough`, returning the ones the gate
-    /// would have withheld any of.
+    /// would have withheld any of. `closed` must hold every finished stretch before that point.
     mutating func evaluate(
         settledThrough: ContinuousClock.Instant,
         closed: [ClosedStretch]

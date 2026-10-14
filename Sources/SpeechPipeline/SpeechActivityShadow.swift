@@ -287,8 +287,9 @@ final class SpeechActivityShadow: @unchecked Sendable {
             case .closed(let interval):
                 closedTotal += interval.duration
                 if let start = capturedAt(interval.start), let end = capturedAt(interval.end) {
+                    // Only the stretch `finish` closes at the end of the run never reopens.
                     closedStretches.append(
-                        .init(span: CapturedTimeSpan(start: start, end: end), reopened: true)
+                        .init(span: CapturedTimeSpan(start: start, end: end), reopened: gate.isOpen)
                     )
                     if closedStretches.count > 512 {
                         closedStretches.removeFirst(closedStretches.count - 512)
@@ -299,13 +300,13 @@ final class SpeechActivityShadow: @unchecked Sendable {
         return segmentFields
     }
 
+    /// Words wait while their audio sits in a closed stretch that hasn't ended: whether the
+    /// gate reopens, and how soon, is part of what each finding reports.
     private func evaluateAuditLocked() -> [ShadowTokenAudit.Finding] {
-        guard !audit.pending.isEmpty, let settled = capturedAt(gate.settledThrough) else { return [] }
-        var closed = closedStretches
-        if let start = gate.closedStretchStart.flatMap(capturedAt), start < settled {
-            closed.append(.init(span: CapturedTimeSpan(start: start, end: settled), reopened: false))
-        }
-        return audit.evaluate(settledThrough: settled, closed: closed)
+        guard !audit.pending.isEmpty,
+            let evaluable = capturedAt(gate.closedStretchStart ?? gate.settledThrough)
+        else { return [] }
+        return audit.evaluate(settledThrough: evaluable, closed: closedStretches)
     }
 
     /// Stream position to capture time, clamped to the audio actually fed: the analysis
