@@ -342,7 +342,7 @@ public enum TranscriptionPreference {
     public static let activeServerProviderStorageKey = "activeServerProvider"
 }
 
-public enum VADSensitivity: String, CaseIterable, Identifiable {
+public enum VADSensitivity: String, CaseIterable, Identifiable, Sendable {
     case low
     case medium
     case high
@@ -371,6 +371,13 @@ public enum AudioCaptureBufferFrames {
     public static func clamped(_ value: Int) -> Int {
         Swift.min(max, Swift.max(min, value))
     }
+}
+
+/// Phase 0 of `vad-gating-plan.md`: runs Apple's speech detector beside server captioning
+/// and logs what a speech gate would have withheld. Nothing is withheld.
+public enum SpeechDetectionShadowPreference {
+    public static let storageKey = "speechDetectionShadowEnabled"
+    public static let defaultValue = false
 }
 
 public enum VoiceProcessingPreference {

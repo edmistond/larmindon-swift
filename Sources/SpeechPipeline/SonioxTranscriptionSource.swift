@@ -101,6 +101,9 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
     private var stopStartedAt: ContinuousClock.Instant?
     var delay = AsyncDelay.continuous
     var reconnectPolicy = SonioxReconnectPolicy()
+    /// Receives each update's newly finalized words in capture time, for
+    /// `SpeechActivityShadow` to check against what a speech gate would have withheld.
+    var onFinalizedWords: (@Sendable ([CapturedTimeSpan]) -> Void)?
     private let gracefulShutdownTimeout: Duration
 
     /// Each connection gets a fresh transport from `makeTransport`. Reusing one across
@@ -295,6 +298,11 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
                 messagesOnConnection += 1
                 switch event {
                 case .transcript(let update):
+                    // Before `observeFreshness`, which discards the timeline these map through.
+                    if let onFinalizedWords {
+                        let words = capturedSpans(of: update.newlyFinalizedTokens)
+                        if !words.isEmpty { onFinalizedWords(words) }
+                    }
                     let freshnessFields = await observeFreshness(of: update)
                     let finalizedSegments =
                         sentenceAccumulator.consume(
@@ -519,6 +527,20 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
             await recordStale(transition, reason: "caught_up", currentAge: processedAge)
         }
         return fields
+    }
+
+    /// Words only: control markers like `<fin>` and bare whitespace carry no audio of their own.
+    private func capturedSpans(of tokens: [SonioxToken]) -> [CapturedTimeSpan] {
+        tokens.compactMap { token in
+            let text = token.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, !(text.hasPrefix("<") && text.hasSuffix(">")),
+                let startMilliseconds = token.startMilliseconds,
+                let endMilliseconds = token.endMilliseconds,
+                let start = timeline.capturedAt(streamMilliseconds: startMilliseconds),
+                let end = timeline.capturedAt(streamMilliseconds: max(startMilliseconds, endMilliseconds))
+            else { return nil }
+            return CapturedTimeSpan(start: start, end: end)
+        }
     }
 
     private func recordStale(
@@ -969,7 +991,7 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
 }
 
 extension CapturedAudioFrame {
-    fileprivate var duration: Duration {
+    var duration: Duration {
         let sampleRate = buffer.format.sampleRate
         guard sampleRate > 0 else { return .zero }
         return .seconds(Double(buffer.frameLength) / sampleRate)

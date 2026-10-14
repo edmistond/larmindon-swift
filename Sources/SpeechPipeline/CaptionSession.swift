@@ -61,6 +61,7 @@ public final class CaptionSession {
     private var sonioxAudioEncoding: SonioxAudioEncoding
     private var sonioxOpusBitRate: SonioxOpusBitRate
     private var sonioxFLACSampleRate: SonioxFLACSampleRate
+    private var speechDetectionShadowEnabled = SpeechDetectionShadowPreference.defaultValue
     private var audioRouteRecoveryTask: Task<Void, Never>?
     /// Device the running capture was started against, so device-list churn can be told
     /// apart from the selected input actually changing.
@@ -190,7 +191,8 @@ public final class CaptionSession {
         profanityFilterEnabled: Bool? = nil,
         sonioxAudioEncoding: SonioxAudioEncoding? = nil,
         sonioxOpusBitRate: SonioxOpusBitRate? = nil,
-        sonioxFLACSampleRate: SonioxFLACSampleRate? = nil
+        sonioxFLACSampleRate: SonioxFLACSampleRate? = nil,
+        speechDetectionShadowEnabled: Bool? = nil
     ) -> Bool {
         guard canStartIfIdle else { return false }
         start(
@@ -200,7 +202,8 @@ public final class CaptionSession {
             profanityFilterEnabled: profanityFilterEnabled,
             sonioxAudioEncoding: sonioxAudioEncoding,
             sonioxOpusBitRate: sonioxOpusBitRate,
-            sonioxFLACSampleRate: sonioxFLACSampleRate)
+            sonioxFLACSampleRate: sonioxFLACSampleRate,
+            speechDetectionShadowEnabled: speechDetectionShadowEnabled)
         return true
     }
 
@@ -213,7 +216,8 @@ public final class CaptionSession {
         profanityFilterEnabled: Bool? = nil,
         sonioxAudioEncoding: SonioxAudioEncoding? = nil,
         sonioxOpusBitRate: SonioxOpusBitRate? = nil,
-        sonioxFLACSampleRate: SonioxFLACSampleRate? = nil
+        sonioxFLACSampleRate: SonioxFLACSampleRate? = nil,
+        speechDetectionShadowEnabled: Bool? = nil
     ) {
         let sourceKind = kind ?? selectedSourceKind
         let requestedMode = mode ?? self.requestedMode
@@ -239,6 +243,9 @@ public final class CaptionSession {
         }
         if let sonioxFLACSampleRate {
             self.sonioxFLACSampleRate = sonioxFLACSampleRate
+        }
+        if let speechDetectionShadowEnabled {
+            self.speechDetectionShadowEnabled = speechDetectionShadowEnabled
         }
 
         #if os(iOS)
@@ -365,9 +372,17 @@ public final class CaptionSession {
                         self.receiveAudioLevels(snapshot)
                     }
                 }
-                try await sonioxSource.start(
-                    audioFrames: capture.frames
-                )
+                var audioFrames = capture.frames
+                if speechDetectionShadowEnabled {
+                    // Ends with the capture's frames; logs its summary on its own after that.
+                    let shadow = SpeechActivityShadow(
+                        sensitivity: vadSensitivity,
+                        diagnostics: diagnostics
+                    )
+                    audioFrames = shadow.tee(capture.frames)
+                    sonioxSource.onFinalizedWords = { shadow.auditFinalizedWords($0) }
+                }
+                try await sonioxSource.start(audioFrames: audioFrames)
                 guard generation == transitionGeneration,
                     !Task.isCancelled
                 else {

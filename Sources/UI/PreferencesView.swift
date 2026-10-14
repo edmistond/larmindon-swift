@@ -11,6 +11,8 @@ public struct PreferencesView: View {
     @AppStorage(ThemePreference.darkThemeStorageKey)
     private var darkThemeRaw = ThemePreference.defaultDarkTheme.rawValue
     @AppStorage("vadSensitivity") private var vadSensitivityRaw = VADSensitivity.medium.rawValue
+    @AppStorage(SpeechDetectionShadowPreference.storageKey)
+    private var speechDetectionShadowEnabled = SpeechDetectionShadowPreference.defaultValue
     @AppStorage(AudioCaptureBufferFrames.storageKey) private var audioBufferFrameCount = AudioCaptureBufferFrames
         .defaultValue
     @AppStorage(VoiceProcessingPreference.storageKey)
@@ -63,7 +65,7 @@ public struct PreferencesView: View {
             }
 
             Section("Transcription") {
-                Picker("On-device VAD sensitivity", selection: $vadSensitivityRaw) {
+                Picker("VAD sensitivity", selection: $vadSensitivityRaw) {
                     ForEach(VADSensitivity.allCases) { sensitivity in
                         Text(sensitivity.title).tag(sensitivity.rawValue)
                     }
@@ -138,6 +140,13 @@ public struct PreferencesView: View {
                 }
                 Text(
                     "Opus sends a fraction of the data, which matters on cellular. Higher quality keeps more speech detail if captions are less accurate. FLAC sends exactly the uncompressed audio in less data; 24 kHz keeps more high-pitched detail. Takes effect the next time captioning starts."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+                Toggle("Log speech detection (experiment)", isOn: $speechDetectionShadowEnabled)
+                Text(
+                    "Runs Apple’s speech detector alongside the server and records, in diagnostics, which audio a speech-only upload would have skipped. All audio is still sent. Uses VAD sensitivity. Takes effect the next time captioning starts."
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
