@@ -58,29 +58,52 @@ runtime still has to be tested on hardware.
 
 ## Phase 0 — Detector spike and shadow mode (no behavior change)
 
-- [ ] **`SpeechActivityDetector`**, a small class in `Sources/SpeechPipeline`: one
-  `SpeechAnalyzer` with only a `SpeechDetector`, a `DynamicAudioBufferConverter` to
-  `bestAvailableAudioFormat`, and input stamped with `bufferStartTime` from a running
-  sample count. It outputs `(range, speechDetected)` events on an `AsyncStream`.
+- [x] **`SpeechActivityDetector`** (`SpeechActivityDetector.swift`): one `SpeechAnalyzer`
+  holding only a `SpeechDetector`. It installs assets if `AssetInventory` says any are
+  needed, converts to `bestAvailableAudioFormat`, and stamps each buffer with
+  `bufferStartTime` from a running stream position. Behind the `SpeechActivityDetecting`
+  protocol, so tests can script results.
 
   *Why:* this one component is all the gate needs from Apple, and it can be reused for
   the plot-only VAD gap in `worklist.md` ("Plot-only mode has no VAD").
 
-- [ ] **A tee that doesn't steal frames.** `capture.frames` is a single-reader
-  `AsyncStream`, and multiple readers don't each get every frame. Put a
-  `VoiceActivityGate` stage between `capture.frames` and
-  `SonioxTranscriptionSource.start(audioFrames:)` in `CaptionSession`
-  (`CaptionSession.swift:369`). It reads each frame once, feeds the detector, and
-  forwards the frame. In shadow mode it forwards everything.
+- [x] **A tee that doesn't steal frames.** `SpeechActivityShadow.tee` reads
+  `capture.frames` once and forwards every frame to Soniox before doing anything else.
+  It then queues the frame for the detector on a separate task, with up to ~10 s of
+  backlog while the analyzer prepares. `CaptionSession.providerAudioFrames` wires it in
+  only when the setting is on.
 
   *Why:* gating then stays independent of any one provider, so a second backend gets it
   for free. Don't put it inside `SonioxTranscriptionSource`.
 
-- [ ] **Shadow logging.** Log `vad_segment` events (start/end in stream ms, capture
-  instant) and, per run, the fraction of time the gate *would have* been closed. The
-  key metric: **Soniox tokens whose timestamps fall inside a would-be-closed range.**
-  Each one is a word the gate would have clipped. `SonioxStreamTimeline` already maps
-  stream milliseconds back to capture instants, so attributing tokens is cheap.
+- [x] **Shadow logging.** `SimulatedSpeechGate` (`SpeechGateModel.swift`) replays the
+  phase-2 gate from detector results, using 300 ms onset padding and 1 s hangover.
+  `ShadowTokenAudit` checks each of Soniox's finalized words against the stretches the
+  gate would have withheld. Soniox reports words through
+  `SonioxTranscriptionSource.onFinalizedWords`, mapped to capture time with its
+  existing `SonioxStreamTimeline`. No transcript text is logged.
+
+  Turn it on with Settings → Server Transcription → **Log speech detection
+  (experiment)**. It uses the VAD sensitivity setting and takes effect at the next start.
+
+### Reading the diagnostics (category `vad`)
+
+| Event | When | What to look at |
+| --- | --- | --- |
+| `vad_detector_prepared` | First frame | `asset_status`, `installed_assets`, `prepare_ms`, `analysis_rate`. If this is missing, it never prepared. |
+| `vad_detector_failed` | On error | `stage` (`prepare` or `results`) and `message`. A failure here is the "must pair with a transcriber" answer. |
+| `vad_result` | First 40 results | `start_ms`/`end_ms` show how big the ranges are and whether they're contiguous. `lag_ms` is time from capture to result. |
+| `vad_window` | Every 30 s of audio | `results` still growing means the detector is alive. `coverage_lag_ms` is how far behind it's running. |
+| `vad_segment` | Each simulated open stretch | Stream-time bounds, for lining up with what was said. |
+| `vad_withheld_token` | First 60 per run | A Soniox word the gate would have withheld. `clipped=true` means over half of it was withheld. See below for reading `since_close_ms` and `until_open_ms`. |
+| `vad_shadow_summary` | ~8 s after Stop | Totals: `withheld_fraction`, `tokens_clipped` / `tokens_partial` / `tokens_evaluated`, and the `onset_lag_*`, `result_lag_*`, `result_length_*` histograms. |
+
+How to read a withheld token:
+- **Small `until_open_ms`:** the gate reopened just after the word, so more onset padding would have saved it.
+- **Small `since_close_ms`:** the gate had only just closed, so a longer hangover would have saved it.
+- **Both large:** the detector missed the speech entirely.
+
+`onset_lag_p95_ms` plus the padding is roughly the pre-roll a real gate needs.
 
 - [ ] **Answer on hardware, then record the answers here:**
   - Does a detector-only analyzer produce results? Does it need assets?

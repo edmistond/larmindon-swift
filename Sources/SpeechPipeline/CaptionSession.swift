@@ -372,17 +372,9 @@ public final class CaptionSession {
                         self.receiveAudioLevels(snapshot)
                     }
                 }
-                var audioFrames = capture.frames
-                if speechDetectionShadowEnabled {
-                    // Ends with the capture's frames; logs its summary on its own after that.
-                    let shadow = SpeechActivityShadow(
-                        sensitivity: vadSensitivity,
-                        diagnostics: diagnostics
-                    )
-                    audioFrames = shadow.tee(capture.frames)
-                    sonioxSource.onFinalizedWords = { shadow.auditFinalizedWords($0) }
-                }
-                try await sonioxSource.start(audioFrames: audioFrames)
+                try await sonioxSource.start(
+                    audioFrames: providerAudioFrames(from: capture, for: sonioxSource)
+                )
                 guard generation == transitionGeneration,
                     !Task.isCancelled
                 else {
@@ -726,6 +718,18 @@ public final class CaptionSession {
             }
             return false
         }
+    }
+
+    /// The capture's frames, passed through the speech-detection shadow when it's enabled.
+    private func providerAudioFrames(
+        from capture: AudioCaptureSession,
+        for source: SonioxTranscriptionSource
+    ) -> AsyncStream<CapturedAudioFrame> {
+        guard speechDetectionShadowEnabled else { return capture.frames }
+        // Ends with the capture's frames, then logs its summary on its own.
+        let shadow = SpeechActivityShadow(sensitivity: vadSensitivity, diagnostics: diagnostics)
+        source.onFinalizedWords = { shadow.auditFinalizedWords($0) }
+        return shadow.tee(capture.frames)
     }
 
     private func makeSource(

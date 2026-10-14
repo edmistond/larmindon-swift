@@ -45,7 +45,10 @@ final class SimulatedSpeechGateTests: XCTestCase {
         _ = gate.observe(start: .zero, end: .milliseconds(500), speechDetected: true)
         // Hangover runs to 1.5 s; speech at 1.7 s reaches back to 1.4 s, so no gap.
         XCTAssertEqual(gate.observe(start: .milliseconds(1_700), end: .seconds(2), speechDetected: true), [])
-        XCTAssertEqual(gate.finish(through: .seconds(4)), [.opened(interval(0, 3_000)), .closed(interval(3_000, 4_000))])
+        XCTAssertEqual(
+            gate.finish(through: .seconds(4)),
+            [.opened(interval(0, 3_000)), .closed(interval(3_000, 4_000))]
+        )
     }
 
     func testLaterSpeechFinishesTheOpenStretchAndWithholdsTheGap() {

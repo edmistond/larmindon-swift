@@ -38,6 +38,8 @@ protocol SpeechActivityDetecting: AnyObject, Sendable {
 /// exactly even if buffers are skipped. Use from one task at a time.
 @available(iOS 26.0, macOS 26.0, *)
 final class SpeechActivityDetector: SpeechActivityDetecting, @unchecked Sendable {
+    private static let finishTimeout = Duration.seconds(5)
+
     let results: AsyncThrowingStream<SpeechActivityResult, any Error>
 
     private let detector: SpeechDetector
@@ -121,6 +123,12 @@ final class SpeechActivityDetector: SpeechActivityDetecting, @unchecked Sendable
 
     func finish() async {
         inputContinuation.finish()
+        // If the analyzer never ends its results, the shadow's summary would never be logged.
+        let watchdog = Task { [analyzer] in
+            try await Task.sleep(for: Self.finishTimeout)
+            await analyzer.cancelAndFinishNow()
+        }
+        defer { watchdog.cancel() }
         do {
             try await analyzer.finalizeAndFinishThroughEndOfInput()
         } catch {

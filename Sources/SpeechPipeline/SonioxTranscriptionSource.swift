@@ -299,10 +299,7 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
                 switch event {
                 case .transcript(let update):
                     // Before `observeFreshness`, which discards the timeline these map through.
-                    if let onFinalizedWords {
-                        let words = capturedSpans(of: update.newlyFinalizedTokens)
-                        if !words.isEmpty { onFinalizedWords(words) }
-                    }
+                    reportFinalizedWords(update.newlyFinalizedTokens)
                     let freshnessFields = await observeFreshness(of: update)
                     let finalizedSegments =
                         sentenceAccumulator.consume(
@@ -527,6 +524,12 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
             await recordStale(transition, reason: "caught_up", currentAge: processedAge)
         }
         return fields
+    }
+
+    private func reportFinalizedWords(_ tokens: [SonioxToken]) {
+        guard let onFinalizedWords else { return }
+        let words = capturedSpans(of: tokens)
+        if !words.isEmpty { onFinalizedWords(words) }
     }
 
     /// Words only: control markers like `<fin>` and bare whitespace carry no audio of their own.
