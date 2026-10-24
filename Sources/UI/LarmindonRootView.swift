@@ -33,8 +33,6 @@ public struct LarmindonRootView: View {
     @AppStorage(TranscriptionPreference.modeStorageKey)
     private var transcriptionModeRaw = TranscriptionMode.onDevice.rawValue
     @AppStorage("vadSensitivity") private var vadSensitivityRaw = VADSensitivity.medium.rawValue
-    @AppStorage(SpeechDetectionShadowPreference.storageKey)
-    private var speechDetectionShadowEnabled = SpeechDetectionShadowPreference.defaultValue
     @AppStorage(AudioCaptureBufferFrames.storageKey) private var audioBufferFrameCount = AudioCaptureBufferFrames
         .defaultValue
     @AppStorage(VoiceProcessingPreference.storageKey)
@@ -324,8 +322,7 @@ public struct LarmindonRootView: View {
             sonioxOpusBitRate: SonioxOpusBitRate(rawValue: sonioxOpusBitRateRaw)
                 ?? SonioxOpusBitRate.defaultValue,
             sonioxFLACSampleRate: SonioxFLACSampleRate(rawValue: sonioxFLACSampleRateRaw)
-                ?? SonioxFLACSampleRate.defaultValue,
-            speechDetectionShadowEnabled: speechDetectionShadowEnabled
+                ?? SonioxFLACSampleRate.defaultValue
         )
     }
 
