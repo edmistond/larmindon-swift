@@ -55,8 +55,10 @@ rather than rewriting them. Only the `DynamicAudioBufferConverter` extraction fr
   state only ever showed "No speech" or "Speech recognized". "Speech recognized" comes
   from the transcriber; the detector never reported "Speech detected". It didn't error
   either. Its result handling was removed (2026-10-24), but the module stays in the
-  on-device analyzer with `reportResults: false`. Its documented job is gating the
-  transcriber internally, and removing it might change on-device power or recall.
+  on-device analyzer, configured exactly as before (`reportResults: true`, sensitivity
+  from settings), with its results drained unread. Its documented job is gating the
+  transcriber internally. Apple doesn't document whether `reportResults: false` turns
+  that off, so the flag wasn't changed.
 
 ## Capture findings that shape any future gate
 

@@ -31,6 +31,7 @@ public final class LiveSpeechAnalyzerTranscriptionSource: TranscriptionSource {
     private var analyzerTask: Task<Void, Never>?
     private var audioConversionTask: Task<Void, Never>?
     private var transcriberTask: Task<Void, Never>?
+    private var detectorTask: Task<Void, Never>?
     private var stopPipeline: (() async -> Void)?
     private var reservedLocale: Locale?
     private var stallCheckTask: Task<Void, Never>?
@@ -94,9 +95,11 @@ public final class LiveSpeechAnalyzerTranscriptionSource: TranscriptionSource {
         audioEngine.stop()
 
         transcriberTask?.cancel()
+        detectorTask?.cancel()
         audioConversionTask?.cancel()
         analyzerTask?.cancel()
         transcriberTask = nil
+        detectorTask = nil
         audioConversionTask = nil
         analyzerTask = nil
 
@@ -162,13 +165,13 @@ public final class LiveSpeechAnalyzerTranscriptionSource: TranscriptionSource {
             reportingOptions: [.fastResults, .volatileResults],
             attributeOptions: [.audioTimeRange]
         )
-        // Kept for its documented job, gating the transcriber internally to save power, not
-        // for its results: on iOS 27 it never reports any here (the Microphone panel never
-        // showed "Speech detected"), and in other setups it rejects or crashes. See
-        // vad-gating-plan.md.
+        // Kept for its documented job, gating the transcriber on speech to save power. Its
+        // results aren't used: on iOS 27 it never reports any here (the Microphone panel never
+        // showed "Speech detected"). `reportResults` stays true because Apple doesn't document
+        // whether false also disables the gating. See vad-gating-plan.md.
         let detector = SpeechDetector(
             detectionOptions: .init(sensitivityLevel: sensitivity.speechDetectorSensitivityLevel),
-            reportResults: false
+            reportResults: true
         )
 
         let modules: [any SpeechModule] = [detector, transcriber]
@@ -232,6 +235,13 @@ public final class LiveSpeechAnalyzerTranscriptionSource: TranscriptionSource {
             } catch {
                 failureReporter.report(error, context: "Speech transcriber error")
             }
+        }
+
+        // Drained only so any results don't pile up unread.
+        detectorTask = Task { [detector] in
+            do {
+                for try await _ in detector.results {}
+            } catch {}
         }
 
         let analyzerInputContinuation = capturedInputContinuation!
