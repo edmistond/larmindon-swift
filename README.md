@@ -185,7 +185,7 @@ Do not approve all findings simply to make checks pass. The gate's own tests use
 disposable copies to verify that new violations fail and the baseline remains
 portable across checkout paths.
 
-See the [maintenance plan](maintenance-and-modularization-plan.html#phase-2) and
+See the [maintenance plan](plans/maintenance-and-modularization-plan.html#phase-2) and
 [current architecture context](context_dump.md#provider-boundary-and-future-dsp)
 for the remaining work. **01A–01C and 02A–02C** are implemented locally; CI and
 distribution automation are deferred. Local deployment scripts exist, but they
@@ -396,7 +396,7 @@ fast/volatile `SpeechTranscriber` results. Capture uses the configured buffer
 request; the actual callback size is reported in **Microphone**.
 
 Server mode uses `AudioCaptureSession` to supply captured frames to
-`SonioxTranscriptionSource`. The [maintenance plan](maintenance-and-modularization-plan.html)
+`SonioxTranscriptionSource`. The [maintenance plan](plans/maintenance-and-modularization-plan.html)
 describes future consolidation of the capture paths and completion of the
 provider boundary before adding Azure or custom audio processing.
 

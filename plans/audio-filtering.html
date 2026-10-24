@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="description" content="Plan for a shared, bypassable audio processing stage (high-pass filter, then optionally an ML noise suppressor) for both on-device and Soniox captioning in Larmindon.">
+  <title>Larmindon · Audio filtering plan</title>
+  <style>
+    :root {
+      --paper: #f7f5f0;
+      --surface: #fffefa;
+      --ink: #202b32;
+      --muted: #58656b;
+      --accent: #245d69;
+      --rule: #d7ddd7;
+      --wash: #eaf1ee;
+      --warm: #f4ead9;
+      --serif: "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Georgia, serif;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-padding-top: 2rem; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 17px/1.7 var(--sans); }
+    a { color: var(--accent); text-underline-offset: .19em; text-decoration-thickness: 1px; overflow-wrap: anywhere; }
+    a:hover { text-decoration-thickness: 2px; }
+    a:focus-visible { outline: 3px solid var(--accent); outline-offset: 5px; border-radius: 2px; }
+    .layout { display: grid; grid-template-columns: 230px minmax(0, 900px); gap: 64px; max-width: 1320px; margin: 0 auto; padding: 56px 42px 88px; }
+    .rail { align-self: start; position: sticky; top: 32px; font-size: .82rem; }
+    .brand { margin: 0 0 2rem; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); }
+    .rail-label, .eyebrow { font-size: .75rem; font-weight: 750; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+    nav ol { list-style: none; padding: 0; margin: .8rem 0 1.6rem; }
+    nav li { margin: 0; }
+    nav a { display: block; padding: .37rem 0; text-decoration: none; color: var(--muted); }
+    nav a:hover { color: var(--accent); text-decoration: underline; }
+    .rail-note { border-top: 1px solid var(--rule); padding-top: 1rem; color: var(--muted); line-height: 1.55; }
+    main { min-width: 0; }
+    header { padding: 0 0 2.3rem; border-bottom: 1px solid var(--rule); }
+    h1, h2, h3 { font-family: var(--serif); font-weight: 600; line-height: 1.16; text-wrap: balance; }
+    h1 { font-size: clamp(2.7rem, 5vw, 4.3rem); letter-spacing: -.035em; margin: .8rem 0 1.3rem; max-width: 800px; }
+    h2 { font-size: 2.1rem; letter-spacing: -.02em; margin: .5rem 0 1.3rem; }
+    h3 { font-size: 1.38rem; margin: 1.6rem 0 .8rem; }
+    p { margin: 0 0 1rem; }
+    .lede { font: 1.4rem/1.55 var(--serif); max-width: 740px; }
+    .meta { display: flex; flex-wrap: wrap; gap: .4rem 1.5rem; font-size: .78rem; color: var(--muted); margin-top: 1.6rem; }
+    .meta strong { color: var(--ink); }
+    section { margin-top: 3.3rem; }
+    ul, ol { padding-left: 1.35rem; margin: .7rem 0 1.2rem; }
+    li { margin: .45rem 0; }
+    li::marker { color: var(--accent); }
+    code { font: .88em/1.5 var(--mono); overflow-wrap: anywhere; background: #edf0eb; padding: .1em .26em; border-radius: 3px; }
+    pre { padding: 1.1rem 1.3rem; background: #edf0eb; border: 1px solid var(--rule); border-radius: 6px; overflow-x: auto; font: .8rem/1.7 var(--mono); }
+    pre code { padding: 0; background: transparent; overflow-wrap: normal; }
+    .callout { margin: 1.5rem 0; padding: 1.2rem 1.4rem; background: var(--wash); border-left: 3px solid var(--accent); border-radius: 0 6px 6px 0; }
+    .callout.warm { background: var(--warm); border-left-color: #97702d; }
+    .callout p:last-child, .callout ul:last-child { margin-bottom: 0; }
+    .table-wrap { overflow-x: auto; margin: 1.3rem 0; border: 1px solid var(--rule); border-radius: 6px; background: var(--surface); }
+    table { width: 100%; border-collapse: collapse; font-size: .83rem; line-height: 1.55; }
+    th { text-align: left; color: var(--muted); font-weight: 700; background: #f1f3ee; }
+    th, td { padding: .85rem 1.05rem; vertical-align: top; border-bottom: 1px solid var(--rule); }
+    tbody tr:last-child td { border-bottom: 0; }
+    td:first-child { min-width: 135px; }
+    .work { margin: 1.3rem 0; padding: 1.5rem; background: var(--surface); border: 1px solid var(--rule); border-radius: 7px; }
+    .work-id { display: block; color: var(--accent); font: 750 .75rem/1.5 var(--sans); letter-spacing: .08em; margin-bottom: .4rem; }
+    .work p:last-child, .work ul:last-child { margin-bottom: 0; }
+    .acceptance { margin: 1.15rem 0 0; padding-top: .9rem; border-top: 1px solid var(--rule); font-size: .89rem; }
+    footer { margin-top: 3rem; padding-top: 1.3rem; border-top: 1px solid var(--rule); font-size: .78rem; color: var(--muted); }
+    @media (max-width: 1060px) {
+      .layout { grid-template-columns: 185px minmax(0, 1fr); gap: 36px; padding: 36px 28px 64px; }
+      body { font-size: 16px; }
+    }
+    @media (max-width: 760px) {
+      .layout { display: block; padding: 24px 16px 48px; }
+      .rail { position: static; margin-bottom: 2.2rem; }
+      .brand { margin-bottom: .8rem; }
+      nav ol { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1rem; margin-bottom: .5rem; }
+      .rail-label, .rail-note { display: none; }
+      h1 { font-size: 2.65rem; }
+      h2 { font-size: 1.85rem; }
+      .lede { font-size: 1.23rem; }
+      .work { padding: 1.15rem; }
+      th, td { padding: .7rem .8rem; }
+    }
+    @media print {
+      @page { margin: 18mm; }
+      body { background: white; font-size: 10pt; line-height: 1.5; }
+      .layout { display: block; padding: 0; max-width: none; }
+      .rail { display: none; }
+    }
+  </style>
+</head>
+<body>
+<div class="layout">
+  <aside class="rail">
+    <p class="brand">Larmindon</p>
+    <p class="rail-label">On this page</p>
+    <nav>
+      <ol>
+        <li><a href="#why">Why, and what we know</a></li>
+        <li><a href="#today">How audio flows today</a></li>
+        <li><a href="#placement">Where the stage goes</a></li>
+        <li><a href="#design">Design details</a></li>
+        <li><a href="#work">Work items</a></li>
+        <li><a href="#limits">Limits and non-goals</a></li>
+        <li><a href="#open">Open decisions</a></li>
+      </ol>
+    </nav>
+    <p class="rail-note">Proposal, not started. Written 2026-10-24.</p>
+  </aside>
+
+  <main>
+    <header>
+      <p class="eyebrow">Plan · Audio capture</p>
+      <h1>A shared audio filtering stage</h1>
+      <p class="lede">Add one bypassable processing stage, called from both the on-device and Soniox
+        paths, that starts with a high-pass filter. An ML noise suppressor is an optional second step,
+        added only if real use shows the high-pass isn't enough.</p>
+      <div class="meta">
+        <span><strong>Status</strong> proposal</span>
+        <span><strong>Scope</strong> iOS and macOS, both backends</span>
+        <span><strong>Related</strong> <a href="eval-plan.md">eval-plan.md</a>, <a href="vad-gating-plan.md">vad-gating-plan.md</a></span>
+      </div>
+    </header>
+
+    <section id="why">
+      <h2>Why, and what we know</h2>
+      <p>Captioning often happens in very loud rooms, which is one reason for in-app microphone and
+        polar-pattern selection. Speech engines are built to expect speech in noise, but at some point
+        cutting the background down should help. Field observations so far, not measurements:</p>
+      <ul>
+        <li><strong>Apple voice processing (VP) plus Opus helps Soniox:</strong> better handling of
+          David's deaf accent, better caption quality, better speaker diarization. With PCM, VP used to
+          <em>hurt</em> diarization. The likely reason is that at low and medium bitrates, VP stops Opus
+          spending its bit budget on noise.</li>
+        <li><strong>Opus bitrate is a tradeoff:</strong> 24–32 kbps holds up better on marginal
+          signal, but is much worse on the accent. 50–80 kbps is noticeably better.</li>
+        <li><strong>Voice Isolation mic mode</strong> ruins the accent for on-device captioning and
+          makes little difference on Soniox. Practical use: leave the mode on Automatic, and switch to
+          Isolation by hand in loud places.</li>
+      </ul>
+      <div class="callout warm">
+        <p><strong>Cleaner doesn't mean better captions.</strong> Modern recognizers are trained on
+          noisy audio, and noise suppressors leave artifacts that can confuse them more than the noise
+          did. Every stage has to be judged by captions and speaker labels, not by how it sounds.
+          Expect results to differ by backend, as VP's already do.</p>
+      </div>
+    </section>
+
+    <section id="today">
+      <h2>How audio flows today</h2>
+      <p>There is no single top of the pipeline. Each source owns its own capture, including the
+        macOS direct-device IOProc capture.</p>
+<pre><code>Server (Soniox):
+  mic → VP / mic mode (OS) → AudioCaptureSession tap
+      → CapturedAudioFrame stream → SonioxTranscriptionSource → resample 16k → Opus → WebSocket
+
+On-device:
+  mic → VP / mic mode (OS) → LiveSpeechAnalyzerTranscriptionSource's own tap (AudioTapSink)
+      → capturedAudioStream → audioConversionTask → DynamicAudioBufferConverter
+      → SpeechAnalyzer [SpeechDetector + SpeechTranscriber]</code></pre>
+      <p>Code: <a href="../Sources/SpeechPipeline/AudioCaptureSession.swift">AudioCaptureSession.swift</a>,
+        <a href="../Sources/SpeechPipeline/LiveSpeechAnalyzerTranscriptionSource.swift">LiveSpeechAnalyzerTranscriptionSource.swift</a>,
+        <a href="../Sources/SpeechPipeline/CaptionSession.swift">CaptionSession.swift</a>.</p>
+      <p><code>context_dump.md</code> proposes merging capture into one owner eventually. That would
+        rework the macOS capture constraints CLAUDE.md says not to undo, and this plan doesn't need it.</p>
+    </section>
+
+    <section id="placement">
+      <h2>Where the stage goes</h2>
+      <p>One shared <code>AudioProcessingStage</code>, called from each path at the equivalent point.
+        Both paths already move audio off the real-time thread before doing any work, which is
+        exactly where processing belongs:</p>
+<pre><code>              ┌─ server:    capture.frames ──► [AudioProcessingStage] ──► Soniox (16k → Opus)
+OS capture ───┤
+              └─ on-device: capturedAudioStream ──► [AudioProcessingStage] ──► converter → analyzer</code></pre>
+      <ul>
+        <li><strong>Server:</strong> wrap <code>capture.frames</code> in <code>CaptionSession</code>,
+          at the same hook the VAD shadow tee used (<code>providerAudioFrames</code>, removed in
+          <code>b903192</code>). That hook is known to work.</li>
+        <li><strong>On-device:</strong> in <code>audioConversionTask</code>, just before
+          <code>bufferConverter.convert</code>.</li>
+        <li><strong>Inside the stage:</strong> high-pass first, then the optional suppressor, both at
+          the capture sample rate, <em>before</em> the step down to 16 kHz.</li>
+      </ul>
+    </section>
+
+    <section id="design">
+      <h2>Design details</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Concern</th><th>Decision</th></tr></thead>
+          <tbody>
+            <tr><td>Level meter</td><td>Keep it on <em>unprocessed</em> audio. The silent-capture
+              watchdog reads levels, and a suppressor that turns a quiet room into silence would
+              otherwise look like a dead microphone.</td></tr>
+            <tr><td>Filter state</td><td>Each high-pass filter (a biquad, via Accelerate
+              <code>vDSP</code>) carries state across buffers. Reset it on Start and whenever a route
+              change switches the capture format.</td></tr>
+            <tr><td>Formats</td><td>Mac inputs vary (44.1 kHz, stereo). Either handle any format, or
+              convert to 48 kHz mono first. RNNoise needs 48 kHz.</td></tr>
+            <tr><td>Chunking and timing</td><td>RNNoise works on 480-sample (10 ms) frames, while
+              taps deliver 768–1024. Buffering adds up to 10 ms of delay. Recompute each output
+              frame's <code>capturedAt</code> from sample offsets, because Soniox lag tracking depends
+              on it.</td></tr>
+            <tr><td>Threading</td><td>Never on the audio callback or the main actor. Both insertion
+              points are already async tasks.</td></tr>
+            <tr><td>Settings</td><td>Take effect at Start, like every capture setting
+              (<code>@AppStorage</code> → <code>CaptionSession.start</code> → <code>makeSource</code>).
+              <strong>Per backend</strong>: expect something like "high-pass on for both, suppressor
+              on for Soniox only", not one global switch.</td></tr>
+            <tr><td>Bypass and logging</td><td>Make every stage bypassable. Log high-pass on/off and
+              cutoff, the suppressor, and the active mic mode (<code>AVCaptureDevice.activeMicrophoneMode</code>)
+              in <code>capture_started</code>. The setups being compared should differ only by one
+              launch setting, as <a href="eval-plan.md">eval-plan.md</a> asks.</td></tr>
+            <tr><td>Recordings for replay</td><td>If audio is ever saved for test replays (the
+              <code>includesRawAudio</code> manifest field is hard-wired <code>false</code> today), save
+              it <em>before</em> the stage, labeled with VP, route and mic mode. Then one noisy
+              recording can be replayed through every variant.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="work">
+      <h2>Work items</h2>
+
+      <div class="work">
+        <span class="work-id">STEP 1 · Stage plus high-pass</span>
+        <ul>
+          <li>An <code>AudioProcessingStage</code> type with a bypassable high-pass (about 80 Hz,
+            below the lowest voice pitches), wired into both paths.</li>
+          <li>Settings per backend, taking effect at Start.</li>
+          <li>Log the active stages and the mic mode in <code>capture_started</code>.</li>
+          <li>Unit tests (macOS <code>CoreTests</code>): filter response at known frequencies, state
+            reset on format change, bypass leaves the audio bit-identical, timestamps preserved.</li>
+        </ul>
+        <p class="acceptance"><strong>Done when:</strong> bypass reproduces today's audio exactly, the
+          full gate passes, and diagnostics show which stages and mic mode each session ran with.</p>
+      </div>
+
+      <div class="work">
+        <span class="work-id">STEP 2 · Real-world use</span>
+        <p>Use it in the usual noisy places, with VP on and off and with the mic mode on Automatic and
+          Isolation. Judge it by missed words and speaker labels, and check diagnostics to see which
+          setup each session ran.</p>
+      </div>
+
+      <div class="work">
+        <span class="work-id">STEP 3 · Optional ML suppressor</span>
+        <ul>
+          <li>Only if step 2 shows leftover noise still costing words.</li>
+          <li><strong>RNNoise</strong> first: tiny, permissively licensed C, cheap enough to run
+            continuously. <strong>DeepFilterNet</strong> sounds better but is much heavier.</li>
+          <li>Needs the 10 ms re-chunking and timestamp recomputation described above.</li>
+          <li>Measure CPU, thermal and battery with it on and off. It runs for the whole session.</li>
+        </ul>
+        <p class="acceptance"><strong>Prerequisite:</strong> saved recordings from real noisy places,
+          so that "it helps" is a side-by-side comparison rather than an impression.</p>
+      </div>
+    </section>
+
+    <section id="limits">
+      <h2>Limits and non-goals</h2>
+      <ul>
+        <li><strong>Don't replace VP.</strong> It also does echo cancellation and gain control, runs on
+          dedicated low-power hardware, and costs almost nothing in battery. The stage is added on top of
+          VP, or used when VP is off; it doesn't stand in for VP.</li>
+        <li><strong>Crowd chatter is the hardest case.</strong> When the background is other people
+          talking, suppressors can't reliably separate it from the talker. Microphone direction (input and
+          pattern selection, or a directional external mic) helps more than any filter.</li>
+        <li><strong>No custom beamforming.</strong> iPhones don't give apps raw access to each mic
+          beyond the data sources and polar patterns already exposed.</li>
+        <li><strong>Apps can't set the mic mode.</strong> They can only open the system picker
+          (<code>AVCaptureDevice.showSystemUserInterface(.microphoneModes)</code>). A button for that is a
+          small, separate convenience.</li>
+        <li><strong>Unifying capture is out of scope.</strong> See <a href="#today">How audio flows
+          today</a>.</li>
+      </ul>
+    </section>
+
+    <section id="open">
+      <h2>Open decisions</h2>
+      <div class="callout">
+        <ul>
+          <li><strong>High-pass default:</strong> proposed on for both backends at about 80 Hz.
+            David's ears decide.</li>
+          <li><strong>Settings UI:</strong> per-backend toggles in Settings, or diagnostics-only
+            switches until step 2 settles the defaults.</li>
+          <li><strong>Mic Mode button:</strong> whether to add a shortcut to the system picker, to
+            make the "Isolation in loud places" habit one tap.</li>
+        </ul>
+      </div>
+    </section>
+
+    <footer>Larmindon · plans/audio-filtering.html · 2026-10-24</footer>
+  </main>
+</div>
+</body>
+</html>

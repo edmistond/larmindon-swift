@@ -20,6 +20,11 @@ Prefer **`rtk`** (Rust Token Killer) as a proxy for shell tool calls to save tok
 `rtk grep`, `rtk git ...`. The Claude Code hook rewrites most commands transparently, but
 reach for it deliberately on grep/search/git/build output where filtering helps.
 
+## Plans and briefs
+
+Plan, brief, and worklist documents (`.md` and `.html`) live in `plans/`, not the project
+root. Links from them to code use `../`.
+
 ## Build & test
 
 Use `./scripts/check.sh` for the full local gate: pinned-tool preflight, lint,

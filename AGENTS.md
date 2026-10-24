@@ -3,7 +3,7 @@
 - Use `./scripts/check.sh` for the full local quality gate; `lint`, `format`,
   `test`, and `build` run focused subsets. See README for prerequisites and reports.
 - `all`/`lint`/`format` check Swift formatting without writing files. Use the
-  pinned Xcode's `swift-format` and `.swift-format` for deliberate formatting;
+  active Xcode's `swift-format` and `.swift-format` for deliberate formatting;
   keep broad mechanical sweeps in separate checkpoints. The local test/build
   commands treat Swift compiler warnings as errors; retain Swift 6 checking.
 - Tool versions live in `scripts/checks-toolchain.json`. Missing tools are an

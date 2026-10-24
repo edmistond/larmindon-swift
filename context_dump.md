@@ -40,12 +40,12 @@ rationale alongside its items; treat unbuilt items as proposals.
 
 | Document | What it is |
 | --- | --- |
-| [`input-picker-hfp-brief.md`](input-picker-hfp-brief.md) | Open bug: the iOS input picker puts a hearing aid into streaming mode. Parked, not fixed |
-| [`status-indicator-brief.html`](status-indicator-brief.html) | Capture-status and corner-controls design; mostly implemented (see [Caption presentation](#caption-presentation)) |
-| [`maintenance-and-modularization-plan.html`](maintenance-and-modularization-plan.html) | Phased cleanup plan; phases 01/02 landed |
-| [`background-captions-plan.md`](background-captions-plan.md) | 2026-08-15 feasibility review: background capture, Picture-in-Picture, test gates |
-| [`eval-plan.md`](eval-plan.md) | Evaluation proposal. Defers to `larmindon-core/eval-plan.md`, a separate repository not in this checkout |
-| [`worklist.md`](worklist.md) | 2026-08-01 UI design review. Older; check items against code before acting |
+| [`plans/input-picker-hfp-brief.md`](plans/input-picker-hfp-brief.md) | Open bug: the iOS input picker puts a hearing aid into streaming mode. Parked, not fixed |
+| [`plans/status-indicator-brief.html`](plans/status-indicator-brief.html) | Capture-status and corner-controls design; mostly implemented (see [Caption presentation](#caption-presentation)) |
+| [`plans/maintenance-and-modularization-plan.html`](plans/maintenance-and-modularization-plan.html) | Phased cleanup plan; phases 01/02 landed |
+| [`plans/background-captions-plan.md`](plans/background-captions-plan.md) | 2026-08-15 feasibility review: background capture, Picture-in-Picture, test gates |
+| [`plans/eval-plan.md`](plans/eval-plan.md) | Evaluation proposal. Defers to `larmindon-core/eval-plan.md`, a separate repository not in this checkout |
+| [`plans/worklist.md`](plans/worklist.md) | 2026-08-01 UI design review. Older; check items against code before acting |
 
 A QUIC relay brief (`larmindon-quic-relay-brief.html`) was discussed in sessions but
 never committed; see [Provider boundary](#provider-boundary-and-future-dsp).
@@ -207,7 +207,7 @@ Routing facts to preserve:
 - [`InputPickerControl`](Sources/AudioRouting/InputPickerControl.swift) wraps
   `AVInputPickerInteraction` with fallback menus and route preparation/release.
   Session activation can put hearing aids into streaming mode. See the historical
-  [input-picker/HFP brief](input-picker-hfp-brief.md); its battery discussion is an
+  [input-picker/HFP brief](plans/input-picker-hfp-brief.md); its battery discussion is an
   investigation lead, not a universal hardware measurement.
   Mechanics: `AudioRouteManager.configureForInputSelection` activates
   `.playAndRecord`/`.voiceChat` with `.allowBluetoothHFP` *before* applying the
@@ -497,7 +497,7 @@ stalled, and a restored server connection needs fresh results to prove recovery.
   finished starting, so a slow model load or Soniox connect reads Starting.
 - There is no true digital-silence signal here: a buffer is silent when the
   smoothed `rawInputLevel` is below `silenceLevel` = 0.001 (about −78 dBFS RMS). A
-  real but very quiet input could read No audio. `status-indicator-brief.html`
+  real but very quiet input could read No audio. `plans/status-indicator-brief.html`
   says `isDigitalSilence` is used; the code does not do that.
 - No audio outranks Captioning, so Soniox's empty updates cannot make a dead input
   look alive. The two-second dwell is skipped when leaving Starting/Stopped, going
@@ -657,7 +657,7 @@ Record theme and `screen_brightness` with any power comparison: light palettes
 
 ## Provider boundary and future DSP
 
-The [maintenance plan](maintenance-and-modularization-plan.html) is a historical
+The [maintenance plan](plans/maintenance-and-modularization-plan.html) is a historical
 phased design document: phases 01/02 landed; provider generalization, unified
 capture, processing workers, and enforced module boundaries remain proposals.
 Some introductory status text is stale; inspect code rather than treating every
@@ -702,7 +702,7 @@ active VP/route state. App-received audio may already be processed; calling it
 experiment. Compare recognition, diarization, revision churn, missing words,
 latency, and device CPU/thermal/battery behavior with repeated controlled inputs.
 Earlier VP-on/VP-off preferences differed by backend; no universal winner was
-established. Consult [`eval-plan.md`](eval-plan.md) as a proposal to review, not a
+established. Consult [`plans/eval-plan.md`](plans/eval-plan.md) as a proposal to review, not a
 completed harness or measured result.
 
 ## Historical regression anchors

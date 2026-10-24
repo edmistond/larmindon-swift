@@ -168,7 +168,7 @@ public final class LiveSpeechAnalyzerTranscriptionSource: TranscriptionSource {
         // Kept for its documented job, gating the transcriber on speech to save power. Its
         // results aren't used: on iOS 27 it never reports any here (the Microphone panel never
         // showed "Speech detected"). `reportResults` stays true because Apple doesn't document
-        // whether false also disables the gating. See vad-gating-plan.md.
+        // whether false also disables the gating. See plans/vad-gating-plan.md.
         let detector = SpeechDetector(
             detectionOptions: .init(sensitivityLevel: sensitivity.speechDetectorSensitivityLevel),
             reportResults: true

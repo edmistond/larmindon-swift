@@ -45,22 +45,22 @@ capture uses `Record` / `Measurement` with no Bluetooth options, so there's no H
   a brief detour to the default route may be unavoidable. Not confirmed on a device.
 
 **What Larmindon adds:**
-1. `configureForInputSelection` ([AudioRouteManager.swift:84](Sources/AudioRouting/AudioRouteManager.swift:84))
+1. `configureForInputSelection` ([AudioRouteManager.swift:84](../Sources/AudioRouting/AudioRouteManager.swift:84))
    activates `PlayAndRecord` / `VoiceChat` / `.allowBluetoothHFP` *before* applying any
    preferred input. The picker button calls it with a default configuration
-   ([InputPickerControl.swift:100](Sources/AudioRouting/InputPickerControl.swift:100)), so
+   ([InputPickerControl.swift:100](../Sources/AudioRouting/InputPickerControl.swift:100)), so
    the saved selection isn't reapplied and iOS picks the aid.
 2. It does this **even while capture is already running** on a non-Bluetooth input in
    `Record` / `Measurement`, switching the live session to a call-style one.
 3. After the picker closes, the session is released only when captions are stopped
    (`releaseAudioSessionWhenDismissed: !session.store.isRunning`,
-   [LarmindonRootView.swift:342](Sources/UI/LarmindonRootView.swift:342)). The Microphone
-   panel's picker ([MicrophonePanelView.swift:328](Sources/UI/MicrophonePanelView.swift:328))
+   [LarmindonRootView.swift:342](../Sources/UI/LarmindonRootView.swift:342)). The Microphone
+   panel's picker ([MicrophonePanelView.swift:328](../Sources/UI/MicrophonePanelView.swift:328))
    never releases it. While running, `PlayAndRecord` keeps the HFP output link open until
    the next Start.
 4. With the voice-processing preference on, capture itself uses the same call-style session
    (`IOSAudioSessionCapturePolicy`,
-   [AudioRouteManager.swift:368](Sources/AudioRouting/AudioRouteManager.swift:368)), so it
+   [AudioRouteManager.swift:368](../Sources/AudioRouting/AudioRouteManager.swift:368)), so it
    has the same exposure.
 
 ## Battery cost

@@ -2,7 +2,7 @@ import SwiftUI
 
 // Start/Stop and Clear as circles tucked into the bottom corners of the screen, with the
 // capture status drawn as a ring around Start/Stop. See the addendum to
-// status-indicator-brief.html for the design and the reasoning behind each choice.
+// plans/status-indicator-brief.html for the design and the reasoning behind each choice.
 //
 // Nothing here animates continuously. The ring and label redraw only when
 // `CaptionSession.captureStatus` changes, which is the point of replacing the level meter.
