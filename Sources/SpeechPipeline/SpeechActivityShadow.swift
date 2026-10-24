@@ -151,19 +151,17 @@ final class SpeechActivityShadow: @unchecked Sendable {
                         self.preparation = preparation
                         prepareDuration = elapsed
                     }
-                    await diagnostics.record(
-                        category: "vad",
-                        name: "vad_detector_prepared",
-                        fields: [
-                            "asset_status": preparation.assetStatus,
-                            "installed_assets": String(preparation.installedAssets),
-                            "analysis_rate": String(Int(preparation.analysisFormat.sampleRate)),
-                            "analysis_channels": String(preparation.analysisFormat.channelCount),
-                            "input_rate": String(Int(frame.buffer.format.sampleRate)),
-                            "prepare_ms": String(elapsed.wholeMilliseconds),
-                            "first_position_ms": String(frame.position.wholeMilliseconds),
-                        ]
-                    )
+                    var fields: [String: String] = [
+                        "asset_status": preparation.assetStatus,
+                        "installed_assets": String(preparation.installedAssets),
+                        "analysis_rate": String(Int(preparation.analysisFormat.sampleRate)),
+                        "analysis_channels": String(preparation.analysisFormat.channelCount),
+                        "input_rate": String(Int(frame.buffer.format.sampleRate)),
+                        "prepare_ms": String(elapsed.wholeMilliseconds),
+                        "first_position_ms": String(frame.position.wholeMilliseconds),
+                    ]
+                    fields.merge(preparation.details) { current, _ in current }
+                    await diagnostics.record(category: "vad", name: "vad_detector_prepared", fields: fields)
                     resultsTask = Task { await consumeResults() }
                 } catch {
                     hasFailed = true

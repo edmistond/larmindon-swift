@@ -15,6 +15,20 @@ struct SpeechActivityPreparation: @unchecked Sendable {
     let assetStatus: String
     let installedAssets: Bool
     let analysisFormat: AVAudioFormat
+    /// Extra fields for `vad_detector_prepared`.
+    var details: [String: String] = [:]
+}
+
+/// Which module's results failed, plus the underlying error's domain and code: the bare
+/// `localizedDescription` ("RecogRejected") doesn't say which side rejected.
+struct SpeechModuleFailure: LocalizedError {
+    let module: String
+    let underlying: any Error
+
+    var errorDescription: String? {
+        let error = underlying as NSError
+        return "\(module): \(error.localizedDescription) (\(error.domain) \(error.code))"
+    }
 }
 
 /// The seam `SpeechActivityShadow` uses, so tests can script detector results.
@@ -63,16 +77,29 @@ final class SpeechActivityDetector: SpeechActivityDetecting, @unchecked Sendable
         (inputStream, inputContinuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(64))
     }
 
-    /// Picks a transcriber locale, installs assets if either module needs any, then prepares
-    /// the analyzer for a format close to `naturalFormat`.
+    /// Picks and reserves a transcriber locale, installs assets if either module needs any,
+    /// then prepares the analyzer for a format close to `naturalFormat`.
     func prepare(naturalFormat: AVAudioFormat) async throws -> SpeechActivityPreparation {
+        let locale = try await Self.transcriberLocale()
+        // The first paired run on the iPhone failed with `RecogRejected` while unreserved,
+        // with assets only `supported`; the on-device path, which reserves, works on the same
+        // phone. The reservation is kept after the run: it only stops the OS purging assets,
+        // and releasing it could pull them out from under a later on-device session.
+        let reservation: String
+        do {
+            reservation = String(try await AssetInventory.reserve(locale: locale))
+        } catch {
+            reservation = "error: \(error.localizedDescription)"
+        }
         let transcriber = SpeechTranscriber(
-            locale: try await Self.transcriberLocale(),
+            locale: locale,
             transcriptionOptions: [],
             reportingOptions: [],
             attributeOptions: []
         )
         let modules: [any SpeechModule] = [detector, transcriber]
+        let detectorStatus = await AssetInventory.status(forModules: [detector])
+        let transcriberStatus = await AssetInventory.status(forModules: [transcriber])
         let status = await AssetInventory.status(forModules: modules)
         var installedAssets = false
         if status != .installed, status != .unsupported,
@@ -91,11 +118,14 @@ final class SpeechActivityDetector: SpeechActivityDetecting, @unchecked Sendable
         self.analyzer = analyzer
         try await analyzer.prepareToAnalyze(in: analysisFormat)
 
-        // Drained only so its results don't pile up unread.
-        transcriberTask = Task { [transcriber] in
+        // Drained only so its results don't pile up unread. A failure ends the detector's
+        // results too, since the analyzer is shared.
+        transcriberTask = Task { [transcriber, resultsContinuation] in
             do {
                 for try await _ in transcriber.results {}
-            } catch {}
+            } catch {
+                resultsContinuation.finish(throwing: SpeechModuleFailure(module: "transcriber", underlying: error))
+            }
         }
         resultsTask = Task { [detector, resultsContinuation] in
             do {
@@ -111,20 +141,28 @@ final class SpeechActivityDetector: SpeechActivityDetecting, @unchecked Sendable
                 }
                 resultsContinuation.finish()
             } catch {
-                resultsContinuation.finish(throwing: error)
+                resultsContinuation.finish(throwing: SpeechModuleFailure(module: "detector", underlying: error))
             }
         }
         analyzerTask = Task { [analyzer, inputStream, resultsContinuation] in
             do {
                 try await analyzer.start(inputSequence: inputStream)
             } catch {
-                resultsContinuation.finish(throwing: error)
+                resultsContinuation.finish(throwing: SpeechModuleFailure(module: "analyzer", underlying: error))
             }
         }
         return SpeechActivityPreparation(
             assetStatus: String(describing: status),
             installedAssets: installedAssets,
-            analysisFormat: analysisFormat
+            analysisFormat: analysisFormat,
+            details: [
+                "locale": locale.identifier,
+                "reserved": reservation,
+                "detector_asset_status": String(describing: detectorStatus),
+                "transcriber_asset_status": String(describing: transcriberStatus),
+                "installed_locales": await SpeechTranscriber.installedLocales.map(\.identifier).sorted()
+                    .joined(separator: ","),
+            ]
         )
     }
 

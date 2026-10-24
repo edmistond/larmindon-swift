@@ -64,8 +64,15 @@ runtime still has to be tested on hardware.
   results, real-time pacing, and high sensitivity. The transcriber produced results on the
   same audio every time. If iOS does the same, `SpeechDetector` gives us nothing and the
   gate needs another signal: the transcriber's own result ranges (`audioTimeRange`), or
-  Silero. The next phone run answers this. Look at `results` in `vad_window` and
-  `vad_shadow_summary`.
+  Silero. Look at `results` in `vad_window` and `vad_shadow_summary`.
+- **First paired run on the iPhone (2026-10-24, bundle `0C096B1D`):** no crash.
+  `vad_detector_prepared` arrived in 257 ms, with assets reported only `supported` and
+  nothing installed. Results then failed immediately with `RecogRejected`, giving 0 results
+  over 7 s. The shadow hadn't reserved its locale, while the on-device path reserves
+  `en_US` on the same phone and works, so the shadow now reserves too. The next run should
+  show whether that was the cause. `vad_detector_prepared` now logs `locale`, `reserved`,
+  per-module asset status and `installed_locales`. Failures name the module that failed
+  (`detector`, `transcriber`, `analyzer`) along with the error's domain and code.
 
 ## Phase 0 — Detector spike and shadow mode (no behavior change)
 
