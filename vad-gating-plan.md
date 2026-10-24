@@ -73,6 +73,22 @@ runtime still has to be tested on hardware.
   show whether that was the cause. `vad_detector_prepared` now logs `locale`, `reserved`,
   per-module asset status and `installed_locales`. Failures name the module that failed
   (`detector`, `transcriber`, `analyzer`) along with the error's domain and code.
+- **Second paired run (2026-10-24, bundle `048A2523`, three starts):** the reservation
+  idea is ruled out. Assets were `installed` for both modules and `en_US` was installed.
+  `reserved: false` most likely means "already held", which is also what macOS returned.
+  Every start failed with **`detector: RecogRejected (SFSpeechErrorDomain 1)`**. The
+  detector's own results stream rejects; the transcriber is fine. On macOS the on-device
+  path's exact settings (`.fastResults`, `.volatileResults`, `.audioTimeRange`) also gave
+  zero detector results. Apple's docs describe the detector as a way to "gate
+  transcription by the presence of voices", which reads as an internal gate for the
+  transcriber, not a speech-activity signal for our own use.
+- **Still to check:** in on-device mode, does Microphone panel → VAD state ever read
+  "Speech detected"? That label comes only from detector results. "Speech recognized"
+  means transcriber activity, and "VAD error: …" means the detector failed there too.
+  If it never says "Speech detected", `SpeechDetector` is a dead end on iOS 27. The gate
+  would then use the transcriber's own result ranges (`audioTimeRange`, already used by
+  the on-device path) or Silero. The on-device level meter's detector input would also be
+  dead code.
 
 ## Phase 0 — Detector spike and shadow mode (no behavior change)
 
