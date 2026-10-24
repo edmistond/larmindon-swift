@@ -48,13 +48,24 @@ runtime still has to be tested on hardware.
 - `AnalyzerInput(buffer:bufferStartTime:)` lets us stamp each buffer with our own sample
   counter. The detector's timeline then matches the stream we feed the gate, and no
   arrival-time guessing is needed.
-- **Unproven:** at least one third-party write-up says `SpeechDetector` "must pair with a
-  transcriber." The SDK doesn't enforce that, but the runtime might: the detector could
-  produce no results, throw, or need locale assets reserved through `AssetInventory`.
-  Phase 0 answers this on a real device. SpeechAnalyzer doesn't run in the iOS Simulator.
-- **Fallback if it won't run standalone:** pair the detector with the cheapest
-  transcriber we can configure and ignore the transcriber's output. If that costs too
-  much energy, then consider Silero via Core ML. Don't start there.
+- **Answered 2026-10-24: it must pair with a transcriber, and the runtime enforces it with
+  a crash.** `prepareToAnalyze` on a detector-only analyzer hits a `fatalError` inside
+  Speech.framework: `Speech/SpeechDetector.swift:230: Fatal error: Cannot create
+  SpeechDetector-only worker; use with a transcriber module`. Reproduced on macOS 27
+  with a standalone probe. The first shadow run on the iPhone (iOS 27.0.1) crashed the app
+  as soon as it started, which is presumably the same trap; confirm against the `.ips`. A
+  `fatalError` can't be caught, so a "try standalone, fall back" design isn't possible.
+- **Now using the fallback:** the detector is paired with the cheapest transcriber we can
+  configure, and the transcriber's output is ignored (`SpeechActivityDetector`). If that
+  costs too much energy, then consider Silero via Core ML.
+- **Open, and possibly worse:** on macOS 27, the paired detector returned **zero results**
+  in every configuration tried: real (`say`) speech with pauses, detector listed first or
+  second, with and without `bufferStartTime`, with and without volatile transcriber
+  results, real-time pacing, and high sensitivity. The transcriber produced results on the
+  same audio every time. If iOS does the same, `SpeechDetector` gives us nothing and the
+  gate needs another signal: the transcriber's own result ranges (`audioTimeRange`), or
+  Silero. The next phone run answers this. Look at `results` in `vad_window` and
+  `vad_shadow_summary`.
 
 ## Phase 0 — Detector spike and shadow mode (no behavior change)
 
@@ -105,7 +116,12 @@ How to read a withheld token:
 
 `onset_lag_p95_ms` plus the padding is roughly the pre-roll a real gate needs.
 
-- [ ] **Answer on hardware, then record the answers here:**
+- [ ] **Answer on hardware, then record the answers here.** **First turn on Settings →
+  Server Transcription → Log speech detection (experiment), then Stop → Start.** It's off
+  by default and nothing is logged without it. The 2026-10-17 to 10-24 runs were all
+  wasted this way. `transcription_start_requested` now records `speech_detection_shadow`
+  and `vad_sensitivity`, so an export shows whether the experiment was on.
+  `vad_detector_prepared` should appear within a second of Start.
   - Does a detector-only analyzer produce results? Does it need assets?
   - Detection lag: how far behind real time does `resultsFinalizationTime` run? This
     sizes the pre-roll buffer.

@@ -26,13 +26,15 @@ protocol SpeechActivityDetecting: AnyObject, Sendable {
     func finish() async
 }
 
-/// Apple's voice-activity detector on its own: a `SpeechAnalyzer` holding only a
-/// `SpeechDetector`, with no transcriber.
+/// Apple's voice-activity detector, paired with a transcriber whose output is discarded.
 ///
-/// The SDK allows this (the detector is an ordinary `SpeechModule`), but whether the
-/// runtime produces results without a transcriber is what phase 0 of `vad-gating-plan.md`
-/// sets out to learn on hardware. Every stage reports what it saw so a silent failure shows
-/// up in diagnostics instead of looking like a quiet room.
+/// A detector-only analyzer is not an option: on macOS 27 `prepareToAnalyze` hits a
+/// `fatalError` inside Speech.framework ("Cannot create SpeechDetector-only worker; use with
+/// a transcriber module"), which no `catch` can intercept, and the same build crashed on the
+/// iPhone the moment a shadow run started. So the analyzer carries the cheapest
+/// `SpeechTranscriber` we can configure: no volatile results, no attributes. Every stage
+/// reports what it saw so a silent failure shows up in diagnostics instead of looking like a
+/// quiet room.
 ///
 /// Callers stamp each buffer with its stream position, so results line up with the audio
 /// exactly even if buffers are skipped. Use from one task at a time.
@@ -43,12 +45,13 @@ final class SpeechActivityDetector: SpeechActivityDetecting, @unchecked Sendable
     let results: AsyncThrowingStream<SpeechActivityResult, any Error>
 
     private let detector: SpeechDetector
-    private let analyzer: SpeechAnalyzer
     private let resultsContinuation: AsyncThrowingStream<SpeechActivityResult, any Error>.Continuation
     private let inputStream: AsyncStream<AnalyzerInput>
     private let inputContinuation: AsyncStream<AnalyzerInput>.Continuation
+    private var analyzer: SpeechAnalyzer?
     private var converter: DynamicAudioBufferConverter?
     private var resultsTask: Task<Void, Never>?
+    private var transcriberTask: Task<Void, Never>?
     private var analyzerTask: Task<Void, Never>?
 
     init(sensitivity: VADSensitivity) {
@@ -56,30 +59,44 @@ final class SpeechActivityDetector: SpeechActivityDetecting, @unchecked Sendable
             detectionOptions: .init(sensitivityLevel: sensitivity.speechDetectorSensitivityLevel),
             reportResults: true
         )
-        analyzer = SpeechAnalyzer(modules: [detector])
         (results, resultsContinuation) = AsyncThrowingStream.makeStream()
         (inputStream, inputContinuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(64))
     }
 
-    /// Installs assets if the detector needs any, then prepares the analyzer for a format
-    /// close to `naturalFormat`.
+    /// Picks a transcriber locale, installs assets if either module needs any, then prepares
+    /// the analyzer for a format close to `naturalFormat`.
     func prepare(naturalFormat: AVAudioFormat) async throws -> SpeechActivityPreparation {
-        let status = await AssetInventory.status(forModules: [detector])
+        let transcriber = SpeechTranscriber(
+            locale: try await Self.transcriberLocale(),
+            transcriptionOptions: [],
+            reportingOptions: [],
+            attributeOptions: []
+        )
+        let modules: [any SpeechModule] = [detector, transcriber]
+        let status = await AssetInventory.status(forModules: modules)
         var installedAssets = false
         if status != .installed, status != .unsupported,
-            let request = try await AssetInventory.assetInstallationRequest(supporting: [detector])
+            let request = try await AssetInventory.assetInstallationRequest(supporting: modules)
         {
             try await request.downloadAndInstall()
             installedAssets = true
         }
         let analysisFormat =
             await SpeechAnalyzer.bestAvailableAudioFormat(
-                compatibleWith: [detector],
+                compatibleWith: modules,
                 considering: naturalFormat
             ) ?? naturalFormat
         converter = DynamicAudioBufferConverter(outputFormat: analysisFormat)
+        let analyzer = SpeechAnalyzer(modules: modules)
+        self.analyzer = analyzer
         try await analyzer.prepareToAnalyze(in: analysisFormat)
 
+        // Drained only so its results don't pile up unread.
+        transcriberTask = Task { [transcriber] in
+            do {
+                for try await _ in transcriber.results {}
+            } catch {}
+        }
         resultsTask = Task { [detector, resultsContinuation] in
             do {
                 for try await result in detector.results {
@@ -123,6 +140,10 @@ final class SpeechActivityDetector: SpeechActivityDetecting, @unchecked Sendable
 
     func finish() async {
         inputContinuation.finish()
+        guard let analyzer else {
+            resultsContinuation.finish()
+            return
+        }
         // If the analyzer never ends its results, the shadow's summary would never be logged.
         let watchdog = Task { [analyzer] in
             try await Task.sleep(for: Self.finishTimeout)
@@ -136,7 +157,21 @@ final class SpeechActivityDetector: SpeechActivityDetecting, @unchecked Sendable
         }
         _ = await analyzerTask?.value
         _ = await resultsTask?.value
+        _ = await transcriberTask?.value
         resultsContinuation.finish()
+    }
+
+    /// The device locale if the transcriber supports it, else en_US. No reservation: the
+    /// shadow is an experiment and only needs assets that are already on disk.
+    private static func transcriberLocale() async throws -> Locale {
+        let requested = Locale.current.identifier.isEmpty ? Locale(identifier: "en_US") : Locale.current
+        if let locale = await SpeechTranscriber.supportedLocale(equivalentTo: requested) {
+            return locale
+        }
+        if let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "en_US")) {
+            return locale
+        }
+        throw TranscriptionSourceError.unavailable("SpeechTranscriber supports neither the device locale nor en_US")
     }
 }
 

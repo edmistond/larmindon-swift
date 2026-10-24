@@ -284,6 +284,10 @@ public final class CaptionSession {
             fields: [
                 "requested_mode": mode.rawValue,
                 "generation": String(generation),
+                // Experiment settings, so an export shows whether an absent `vad` log means
+                // the shadow was off or that it ran and failed silently.
+                "speech_detection_shadow": String(speechDetectionShadowEnabled),
+                "vad_sensitivity": vadSensitivity.rawValue,
             ]
         )
 
