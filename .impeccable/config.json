@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "plans/audio-filtering.html"
+        ],
+        "createdAt": "2026-10-24T16:26:18.386Z",
+        "reason": "Claude: false positive; .table-wrap only clips overflow, and every th/td inside insets text by .85rem/1.05rem padding"
+      }
+    ]
+  }
+}
