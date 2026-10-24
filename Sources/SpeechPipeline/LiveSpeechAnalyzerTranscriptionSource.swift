@@ -31,7 +31,6 @@ public final class LiveSpeechAnalyzerTranscriptionSource: TranscriptionSource {
     private var analyzerTask: Task<Void, Never>?
     private var audioConversionTask: Task<Void, Never>?
     private var transcriberTask: Task<Void, Never>?
-    private var detectorTask: Task<Void, Never>?
     private var stopPipeline: (() async -> Void)?
     private var reservedLocale: Locale?
     private var stallCheckTask: Task<Void, Never>?
@@ -95,11 +94,9 @@ public final class LiveSpeechAnalyzerTranscriptionSource: TranscriptionSource {
         audioEngine.stop()
 
         transcriberTask?.cancel()
-        detectorTask?.cancel()
         audioConversionTask?.cancel()
         analyzerTask?.cancel()
         transcriberTask = nil
-        detectorTask = nil
         audioConversionTask = nil
         analyzerTask = nil
 
@@ -165,9 +162,13 @@ public final class LiveSpeechAnalyzerTranscriptionSource: TranscriptionSource {
             reportingOptions: [.fastResults, .volatileResults],
             attributeOptions: [.audioTimeRange]
         )
+        // Kept for its documented job, gating the transcriber internally to save power, not
+        // for its results: on iOS 27 it never reports any here (the Microphone panel never
+        // showed "Speech detected"), and in other setups it rejects or crashes. See
+        // vad-gating-plan.md.
         let detector = SpeechDetector(
             detectionOptions: .init(sensitivityLevel: sensitivity.speechDetectorSensitivityLevel),
-            reportResults: true
+            reportResults: false
         )
 
         let modules: [any SpeechModule] = [detector, transcriber]
@@ -230,22 +231,6 @@ public final class LiveSpeechAnalyzerTranscriptionSource: TranscriptionSource {
                 }
             } catch {
                 failureReporter.report(error, context: "Speech transcriber error")
-            }
-        }
-
-        detectorTask = Task { [audioState, detector, levelContinuation] in
-            do {
-                for try await result in detector.results {
-                    let snapshot = audioState.updateVAD(speechDetected: result.speechDetected)
-                    levelContinuation.yield(snapshot)
-                }
-            } catch {
-                levelContinuation.yield(
-                    audioState.updateVAD(
-                        speechDetected: false,
-                        label: "VAD error: \(error.localizedDescription)"
-                    )
-                )
             }
         }
 
@@ -964,9 +949,7 @@ private final class LiveAudioState: @unchecked Sendable {
     private let lock = NSLock()
     private var rawInputLevel = 0.0
     private var processedInputLevel = 0.0
-    private var detectorSpeechDetected = false
     private var speechActivityExpiresAt: Date?
-    private var vadError: String?
     private var observedCallbackFrameLength: Int?
 
     func updateRawLevel(_ rawLevel: Double, observedCallbackFrameLength: Int) -> AudioLevelSnapshot {
@@ -975,16 +958,6 @@ private final class LiveAudioState: @unchecked Sendable {
 
         rawInputLevel = AudioLevelMeter.smooth(previous: rawInputLevel, next: rawLevel)
         self.observedCallbackFrameLength = observedCallbackFrameLength
-        return makeSnapshot(now: Date())
-    }
-
-    func updateVAD(speechDetected: Bool, label: String? = nil) -> AudioLevelSnapshot {
-        lock.lock()
-        defer { lock.unlock() }
-
-        detectorSpeechDetected = speechDetected
-        vadError = label
-
         return makeSnapshot(now: Date())
     }
 
@@ -1011,23 +984,11 @@ private final class LiveAudioState: @unchecked Sendable {
     }
 
     private func isSpeechActive(now: Date) -> Bool {
-        detectorSpeechDetected || speechActivityExpiresAt.map { now < $0 } == true
+        speechActivityExpiresAt.map { now < $0 } == true
     }
 
     private func vadState(now: Date) -> String {
-        if let vadError {
-            return vadError
-        }
-
-        if detectorSpeechDetected {
-            return "Speech detected"
-        }
-
-        if speechActivityExpiresAt.map({ now < $0 }) == true {
-            return "Speech recognized"
-        }
-
-        return "No speech"
+        isSpeechActive(now: now) ? "Speech recognized" : "No speech"
     }
 }
 

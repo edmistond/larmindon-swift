@@ -51,9 +51,12 @@ rather than rewriting them. Only the `DynamicAudioBufferConverter` extraction fr
 - Apple's docs describe the detector as a way to "gate transcription by the presence of
   voices, saving power otherwise used by attempting to transcribe". That reads as an
   internal gate for the transcriber, not a signal for apps to read.
-- **Open:** whether it works in the on-device path. Check whether Microphone panel →
-  VAD state ever reads "Speech detected". That label comes only from detector results.
-  If it never does, the detector input to the on-device level meter is dead code.
+- **The on-device path gets no results either.** On the iPhone, Microphone panel → VAD
+  state only ever showed "No speech" or "Speech recognized". "Speech recognized" comes
+  from the transcriber; the detector never reported "Speech detected". It didn't error
+  either. Its result handling was removed (2026-10-24), but the module stays in the
+  on-device analyzer with `reportResults: false`. Its documented job is gating the
+  transcriber internally, and removing it might change on-device power or recall.
 
 ## Capture findings that shape any future gate
 
