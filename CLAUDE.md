@@ -29,7 +29,10 @@ unsigned app/widget builds. `lint`, `format`, `test`, and `build` select focused
 See README for explicit setup and `scripts/checks-toolchain.json` for tool pins.
 Do not regenerate `.swiftlint-baseline.json` to hide new violations. Length
 metrics are advisory; CI is deferred. `all`/`lint`/`format` check formatting using
-the pinned Xcode's `swift-format` and `.swift-format` without changing files.
+the active Xcode's `swift-format` and `.swift-format` without changing files. Xcode
+is pinned only to its major version because it auto-updates from the App Store; a
+point update can shift `swift-format` results, so suspect that first when untouched
+code starts failing format checks.
 Keep broad formatting sweeps in separate checkpoints. Test/build commands treat
 Swift compiler warnings as errors while retaining Swift 6 language checking.
 

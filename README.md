@@ -48,11 +48,18 @@ it does not require CI, signing credentials, App Store setup, microphone access,
 or speech-provider API keys. All tool pins live in
 [`scripts/checks-toolchain.json`](scripts/checks-toolchain.json).
 
-Before the first run, select the pinned Xcode using `DEVELOPER_DIR` if it is not
+Before the first run, select an Xcode 27 using `DEVELOPER_DIR` if it is not
 already active, finish Xcode's first-launch setup, and install its command-line
 components. In Xcode, install the **iOS 26.5** simulator runtime and create an
-**iPhone 17** simulator. The runner checks the Xcode version/build, Swift version,
-Tuist version, and runtime; it never substitutes `OS=latest` or updates tools.
+**iPhone 17** simulator. The runner checks the Xcode major version, Swift
+major.minor version, Tuist version, and runtime; it never substitutes `OS=latest`
+or updates tools.
+
+Xcode comes from the App Store and updates itself, so only its major version is
+pinned and point updates pass without a change here. The gate prints the exact
+Xcode build it used. `swift-format` ships with Xcode, so if formatting checks
+start failing on untouched code right after an Xcode update, the update is the
+likely cause: confirm that before reformatting anything.
 Tuist may be on `PATH` or installed under `mise` at the pinned version.
 
 Install the development-only linter explicitly, then run the checks:

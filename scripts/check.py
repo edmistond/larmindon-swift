@@ -41,13 +41,26 @@ def require_version(label, actual, expected):
                            "Use the pinned tool; change pins only as an explicit upgrade.")
 
 
+def check_xcode_versions(xcodebuild_version, swift_version):
+    """Xcode comes from the App Store and updates itself, so only the major version is
+    pinned; Swift is pinned to major.minor. Returns the exact Xcode for the run's log."""
+    match = re.search(r"Xcode ([\d.]+)\s+Build version (\S+)", xcodebuild_version)
+    if not match:
+        raise CheckFailure(f"Could not parse xcodebuild -version output:\n{xcodebuild_version}")
+    version, build = match.groups()
+    require_version("Xcode major version (select with DEVELOPER_DIR)", version.split(".")[0],
+                    PINS["xcode_major_version"])
+    match = re.search(r"Apple Swift version ([\d.]+)", swift_version)
+    actual_swift = ".".join(match.group(1).split(".")[:2]) if match else swift_version
+    require_version("Swift", actual_swift, PINS["swift_version"])
+    return f"Xcode {version} ({build})"
+
+
 def check_xcode():
-    expected = f"Xcode {PINS['xcode_version']}\nBuild version {PINS['xcode_build']}"
-    require_version("Xcode (select with DEVELOPER_DIR)", capture(["xcodebuild", "-version"]), expected)
-    swift = capture(["xcrun", "swift", "--version"])
-    match = re.search(r"Apple Swift version ([\d.]+)", swift)
-    require_version("Swift", match.group(1) if match else swift, PINS["swift_version"])
-    # The formatter version is pinned by the exact Xcode build above.
+    xcode = check_xcode_versions(capture(["xcodebuild", "-version"]),
+                                 capture(["xcrun", "swift", "--version"]))
+    # swift-format ships with Xcode, so a point update can change formatting results.
+    print(f"Using {xcode}; swift-format comes from this Xcode.", flush=True)
     capture(["xcrun", "--find", "swift-format"])
 
 
@@ -110,7 +123,7 @@ def setup():
             (SWIFTLINT.parent / "LICENSE").write_bytes(bundle.read("LICENSE"))
             staged.replace(SWIFTLINT)
     print(f"Installed SwiftLint only in {SWIFTLINT.parent}")
-    print(f"Other prerequisites: Xcode {PINS['xcode_version']} ({PINS['xcode_build']}), "
+    print(f"Other prerequisites: Xcode {PINS['xcode_major_version']}.x, "
           f"Tuist {PINS['tuist_version']}, and the pinned iOS simulator. See README.")
 
 

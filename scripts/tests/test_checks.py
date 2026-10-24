@@ -128,6 +128,17 @@ class RunnerTests(unittest.TestCase):
         with self.assertRaisesRegex(checks.CheckFailure, "expected 0.65.1, found 0.64.0"):
             checks.require_version("SwiftLint", "0.64.0", "0.65.1")
 
+    def test_xcode_point_updates_pass_but_major_changes_fail(self):
+        swift = f"Apple Swift version {checks.PINS['swift_version']}.2 (swiftlang-x)"
+        major = checks.PINS["xcode_major_version"]
+        self.assertEqual(checks.check_xcode_versions(f"Xcode {major}.3\nBuild version 27C1", swift),
+                         f"Xcode {major}.3 (27C1)")
+        with self.assertRaisesRegex(checks.CheckFailure, "Xcode major version"):
+            checks.check_xcode_versions(f"Xcode {int(major) + 1}.0\nBuild version 28A1", swift)
+        with self.assertRaisesRegex(checks.CheckFailure, "Swift: expected"):
+            checks.check_xcode_versions(f"Xcode {major}.1\nBuild version 27A2",
+                                        "Apple Swift version 9.9 (swiftlang-x)")
+
     def test_missing_swiftlint_fails(self):
         with tempfile.TemporaryDirectory() as temporary:
             with self.assertRaisesRegex(checks.CheckFailure, "setup"):
