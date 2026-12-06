@@ -108,3 +108,159 @@ The main weaknesses are **several high-frequency MainActor/audio-thread ineffici
 1. **Isolate `session.store` reads out of `LarmindonRootView.body`** (let `CaptionDisplayView` or a thin wrapper read `store`, and cache `hasSonioxCredential` instead of calling `KeychainProviderCredentialStore` inside `body`), and fix `.disabled(session.store.fullTranscript.isEmpty)` in `TranscriptCommands`.
 2. **Move Soniox encoding/muxing (`sendAudio`) off `@MainActor`** onto a dedicated actor/background task so resampling, Opus/FLAC encoding, and Ogg CRC-32 never contend with UI frames.
 3. **Unify `LiveSpeechAnalyzerTranscriptionSource` onto `AudioCaptureSession`** (eliminating the duplicated Core Audio capture stack, redundant `copyPCMBuffer()`, and 60 Hz unthrottled `levelContinuation` yields).
+
+---
+
+## 4. Evaluation of the findings above (2026-12-05)
+
+Checked against the code at `4c06fbe`. Nearly every claim is factually accurate; about a
+third are worth acting on. Not opened during this check, so taken as stated: the Ogg
+muxer internals, `makeMonoBuffer`, the `AudioLevelMeter` loops, and the date-formatter
+call sites.
+
+### 4.1 Worth fixing: real, cheap, low risk
+
+| Finding | Verdict |
+|---|---|
+| 1.1 Root view reads `session.store` captions | Real, and the best item in the report. `captions` is a computed property on `LarmindonRootView`, so every volatile update re-runs the whole root body, toolbar included. It undoes the leaf-view extraction already done. |
+| 1.1 Keychain lookup in `body` | Real, as a consequence of the above. `isSelectedModeConfigured` is read three times per body pass and makes a Keychain call each time, in server mode only. Needs a cached value refreshed when Settings closes. |
+| 1.1 `fullTranscript.isEmpty` for the menu item | Real. Builds the whole transcript string to test emptiness. One-line fix. |
+| 2.3 `levelContinuation.finish()` missing in on-device `stop()` | Real but harmless today: `CaptionSession` cancels `levelTask` itself. One-line fix. |
+| 2.1 Three identical converter input providers | Real. Safe mechanical dedupe. |
+| 2.1 `inputDevicesWithIDs()` dead, `macOSDefaultInputDeviceID()` duplicated | Real. The first has no callers. |
+| 2.3 Double `refresh()` on route change | Real. `AudioRouteManager` refreshes, then `recordCurrentAudioRoute` refreshes again. Trivial. |
+
+### 4.2 Real, but measure before touching
+
+- **1.2 Soniox encoding on the main actor.** True, but "directly competing with layout" is
+  overstated: Opus on a 20 ms frame is typically well under a millisecond. The send-window
+  diagnostics already record encode duration and longest encode per run; read a real bundle
+  first. Moving it changes *where* the work runs, not how much there is, so it can only
+  help UI hitching, not battery. It also touches the reconnect state (`client`,
+  `reconnectTask`, `timeline`).
+- **1.3 Unthrottled level updates in on-device mode.** True. See 5.1 item 3 for why this
+  matters more than the report says.
+
+### 4.3 Deliberate or workaround-driven (the report misreads these)
+
+- **1.4 "Double buffer copy" in the tap sinks.** The copy is required on the
+  `AVAudioEngine` path because the engine reuses tap buffers. Only the direct Core Audio
+  path, where `makeMonoBuffer` has just allocated the buffer, pays a redundant copy.
+- **2.1 / Quick win 3, unify the two capture stacks.** The duplication is real (about 350
+  lines), but this is the code under "don't undo these" in `CLAUDE.md`, and the two level
+  reporters mean different things on purpose (speech activity versus token arrival). It is
+  task 04A in `plans/maintenance-and-modularization-plan.html`, which already sequences it
+  behind lifecycle tests and a hardware pass. Not a quick win.
+- **2.3 Soniox `performStop` awaits `audioTask` first.** That is the drain: captured audio
+  is sent before the end-of-stream frame. The stall needs a caller that stops without
+  closing the frame stream; nothing does, and the watchdog covers it.
+- **1.5 Unbounded `finalizedRanges`.** Guards against SpeechAnalyzer re-delivering
+  finalized results. One short string per finalized result; a few hundred KB after hours.
+- **1.5 `finalizedChunks` grows unbounded.** That is full scrollback, a feature. The cost
+  it creates is real, but the fix is 5.1 item 2, not a cap.
+
+### 4.4 Real but not worth the churn
+
+Per-buffer allocations in the encoders and Ogg muxer, vDSP for the level meter, the
+ring-buffer `removeFirst`, per-call date formatters, the two-pass token filter,
+`lastVolatileResult`, and the `print` calls. All true, all at 50–100 small operations a
+second or rarer.
+
+---
+
+## 5. Independent analysis and proposed changes
+
+Written as the person who would maintain this. "Verified" means read in the code;
+"theorized" means the mechanism is clear but the size of the win has not been measured.
+
+One piece of context the report above lacks: `plans/maintenance-and-modularization-plan.html`
+already proposes most of the structural work (typed settings 03A, provider seam 03B,
+capture unification 04A–04C, smaller orchestration 05A). Phases 01 and 02 are done. The
+proposals below slot into that plan instead of competing with it.
+
+### 5.1 Performance, with no effect on accuracy
+
+Nothing here changes what audio reaches a recognizer: no sample-rate, bitrate, buffer-size,
+drop-policy, or gating changes.
+
+1. **Stop the root view observing captions.** (Verified.) Same as 1.1. Move the
+   `session.store` reads into a leaf view, cache the credential check, fix the menu item's
+   `.disabled`. This is the only item certain to reduce work on every caption update.
+2. **Make a volatile update cost O(1) instead of O(transcript length).** (Mechanism
+   verified, win theorized.) The comment at the top of `CaptionDisplayView` says a volatile
+   update "re-diffs only the tail", but the body rebuilds
+   `Array(finalizedChunks.enumerated())` and hands `ForEach` a new collection on every
+   volatile update, several times a second. Three hours in, that is thousands of elements
+   per update. Proposal: put the finalized `ForEach` in its own `Equatable` child view
+   keyed on the chunk array's identity plus the speaker at the seam, so SwiftUI skips it
+   when only the tail changed. Scrollback stays complete and lazy. Needs a look in
+   Instruments and a scroll-behavior check on the phone before it is called a win.
+3. **Throttle on-device level snapshots on the audio thread.** (Verified.) In on-device
+   mode the tap wakes the main actor once per audio callback, about 62 times a second at
+   768 frames, for the whole session. The main screen shows no meter; `audioLevels` is only
+   read by the Microphone panel. So these wakeups mostly feed `CaptureStatusTracker`, whose
+   thresholds are in seconds. Server mode already publishes 4 a second. Proposal: give
+   `LiveAudioState` the same shape as `ServerAudioLevelReporter`: publish immediately when
+   speech state or buffer size changes, otherwise at most 20 a second. The battery effect
+   is theorized; `ProcessEnergyReading` is already sampled during capture, so compare two
+   on-device sessions before and after.
+4. **Take encoding off the main actor only as part of plan task 04C.** (Verified it runs
+   on main; need unproven.) Both the Soniox encode loop and the on-device conversion loop
+   inherit the main actor. Don't do this as a standalone change: it reshuffles the
+   reconnect state for a hitch nobody has reported.
+5. **Drop the redundant copy on the macOS direct-capture path** when 04B defines frame
+   ownership. Not before; the saving is one small `memcpy` per callback.
+
+### 5.2 Organization and maintainability
+
+1. **One settings value instead of nine optional parameters.** (Verified.) Adding a
+   capture setting today means touching `CaptionSession.init`, `start`, `startIfIdle`, the
+   stored properties, `makeSource`, and both views' `@AppStorage` lists. Two keys
+   (`"vadSensitivity"`, `"profanityFilterEnabled"`) are still bare string literals in two
+   files. This is plan task 03A, and I would do it first among the structural items: it is
+   testable off-device and every later setting gets cheaper.
+2. **Give session state and banners types.** (Verified.) `speechAnalyzerState` is a
+   `String` that `CaptureControls` compares against `"Error"`. `lastError` carries real
+   errors, the silent-capture warning, and the reconnect notice, and is cleared by string
+   equality (`if lastError == warning { lastError = nil }`). An enum for state and a small
+   banner type that records its source would remove a class of stale-banner bugs and make
+   the clearing rules testable.
+3. **Pure file moves, no behavior change.** (Verified.) The three oversized files each
+   hold types that have nothing to do with the file's name:
+   `LiveSpeechAnalyzerTranscriptionSource.swift` carries about 480 lines of macOS Core
+   Audio capture; `SonioxTranscriptionSource.swift` carries the sentence accumulator, the
+   speaker formatter, and the PCM converter; `CaptionSession.swift` carries
+   `MicrophoneConfigurationStore`. Moving them out is zero-risk, makes diffs smaller, and
+   is the first step of 04A anyway. I would not do "stage extraction" of `performStart`
+   for its own sake; its generation guards read better in one place.
+4. **Replace the `as? SonioxTranscriptionSource` downcast** in `performStart` with the
+   audio-consuming capability from plan task 03B, when a second provider is actually next.
+   Until then it is one branch and not worth abstracting.
+5. **Hygiene batch.** The 4.1 items other than 1.1, plus the stale comment in
+   `CaptionDisplayView` if item 5.1.2 is not done.
+
+### 5.3 What I would not do
+
+- Cap, window, or summarize the transcript. Scrollback is the feature.
+- Reuse scratch buffers in the encoders or hand-roll vDSP. Small wins on code that is
+  correct and tested, with real risk of subtle audio bugs.
+- Change the per-update Soniox diagnostics. One row per update is a lot of rows over a
+  long session, but writes are batched (50 events or 2 seconds, WAL), and those rows are
+  the measurement data for the relay decision. Revisit after that decision.
+- Split into more build targets (05B) before the seams above have settled.
+
+### 5.4 Proposed order
+
+| Step | Change | Risk | How to verify |
+|---|---|---|---|
+| 1 | 5.1.1 root observation, credential cache, menu item | Low | Unit tests; watch body re-evaluations in Instruments |
+| 2 | Hygiene batch (4.1, minus 1.1) | Very low | `./scripts/check.sh` |
+| 3 | File moves (5.2.3) | Very low | `./scripts/check.sh`; separate checkpoint per file |
+| 4 | 5.1.3 on-device level throttle | Low | New reporter tests; one on-device session on the phone, check meter and status still track |
+| 5 | 5.1.2 finalized list isolation | Medium | Instruments on a long transcript; scroll-follow and Clear/undo on the phone |
+| 6 | 5.2.1 typed settings (plan 03A) | Medium | Existing preference and restart tests; stored values resolve identically |
+| 7 | 5.2.2 typed state and banners | Medium | Existing interruption/restart tests plus new banner-clearing tests |
+| Later | 03B, 04A–04C per the existing plan, including encode off main | High, hardware-sensitive | As that plan specifies |
+
+Steps 1–3 are about half a day and carry almost no hardware risk. Steps 4 and 5 are the
+ones that need the phone.
