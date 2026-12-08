@@ -85,9 +85,12 @@ let project = Project(
                 "Sources/UI/**",
                 "Sources/Debug/**",
             ],
+            // Compiled Core ML models (LocalVQE), copied whole as the folder "Models".
+            resources: [.folderReference(path: "Sources/Models")],
             dependencies: [
                 .sdk(name: "AVFAudio", type: .framework),
                 .sdk(name: "AVKit", type: .framework),
+                .sdk(name: "CoreML", type: .framework),
                 .sdk(name: "Network", type: .framework),
                 .sdk(name: "Security", type: .framework),
                 .sdk(name: "Speech", type: .framework),

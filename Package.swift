@@ -15,7 +15,8 @@ let package = Package(
         .target(
             name: "LarmindonKit",
             path: "Sources",
-            exclude: ["App"]
+            exclude: ["App"],
+            resources: [.copy("Models")]
         ),
         .testTarget(
             name: "CoreTests",
