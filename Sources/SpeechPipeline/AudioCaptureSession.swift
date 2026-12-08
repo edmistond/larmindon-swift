@@ -30,7 +30,7 @@ public final class AudioCaptureSession {
     private let requestPermission: @MainActor () async throws -> Void
     private let diagnostics: DiagnosticRecorder
     private let telemetry: AudioCaptureTelemetry
-    private let levelReporter = ServerAudioLevelReporter()
+    private let levelReporter: any CaptureLevelReporting
     private enum State { case idle, starting, running, stopped }
     private var state = State.idle
     private var ownsDriverResources = false
@@ -40,6 +40,7 @@ public final class AudioCaptureSession {
         inputDeviceID: UInt32?,
         bufferFrameCount: Int,
         voiceProcessingEnabled: Bool,
+        levelMeter: LevelMeterMeaning = .providerActivity,
         diagnostics: DiagnosticRecorder = .shared
     ) {
         self.init(
@@ -49,6 +50,7 @@ public final class AudioCaptureSession {
                 voiceProcessingEnabled: voiceProcessingEnabled
             ),
             requestPermission: { try await MicrophonePermission.ensureGranted() },
+            levelReporter: levelMeter.makeReporter(),
             diagnostics: diagnostics
         )
     }
@@ -56,9 +58,11 @@ public final class AudioCaptureSession {
     init(
         driver: any AudioCaptureDriving,
         requestPermission: @escaping @MainActor () async throws -> Void = {},
+        levelReporter: any CaptureLevelReporting = ServerAudioLevelReporter(),
         diagnostics: DiagnosticRecorder = .shared
     ) {
         self.driver = driver
+        self.levelReporter = levelReporter
         self.requestPermission = requestPermission
         self.diagnostics = diagnostics
         telemetry = AudioCaptureTelemetry(diagnostics: diagnostics)
@@ -95,9 +99,13 @@ public final class AudioCaptureSession {
         }
     }
 
-    /// Marks the provider as alive, turning the level meter's hot state on.
+    /// Records that the provider returned words, which turns the meter's colour on. A
+    /// speech-activity meter publishes the change at once; a provider-activity meter shows it
+    /// with the next level update.
     public func noteProviderActivity() {
-        levelReporter.noteProviderActivity()
+        if let snapshot = levelReporter.reportProviderActivity() {
+            levelContinuation.yield(snapshot)
+        }
     }
 
     public func stop() async {
@@ -247,7 +255,7 @@ private struct SharedAudioCaptureSink: @unchecked Sendable {
     let frameContinuation: AsyncStream<CapturedAudioFrame>.Continuation
     let levelContinuation: AsyncStream<AudioLevelSnapshot>.Continuation
     let telemetry: AudioCaptureTelemetry
-    let levelReporter: ServerAudioLevelReporter
+    let levelReporter: any CaptureLevelReporting
 
     func handle(_ buffer: AVAudioPCMBuffer) {
         // First, before any work on this thread can delay it.
@@ -255,8 +263,8 @@ private struct SharedAudioCaptureSink: @unchecked Sendable {
         // One measurement pass serves both the meter and telemetry; this runs on the
         // real-time audio thread, so the buffer is walked once.
         let measurement = AudioLevelMeter.measure(from: buffer)
-        if let snapshot = levelReporter.update(
-            rawLevel: AudioLevelMeter.displayLevel(for: measurement),
+        if let snapshot = levelReporter.reportLevel(
+            AudioLevelMeter.displayLevel(for: measurement),
             observedCallbackFrameLength: Int(buffer.frameLength)
         ) {
             levelContinuation.yield(snapshot)

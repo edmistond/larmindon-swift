@@ -308,6 +308,14 @@ public enum TranscriptionSourceKind: String, CaseIterable, Identifiable {
     }
 }
 
+/// What the level meter's colour shows.
+public enum LevelMeterMeaning: Equatable, Sendable {
+    /// Recognized speech in the last moment (Apple SpeechAnalyzer results).
+    case speechActivity
+    /// The provider returning words, an end-to-end health signal (Soniox).
+    case providerActivity
+}
+
 /// Which speech recognizer captions come from; the top-bar switch picks one directly.
 ///
 /// The raw values predate providers, from when the switch was on-device versus server.
@@ -337,6 +345,15 @@ public enum TranscriptionMode: String, CaseIterable, Identifiable, Codable, Send
         switch self {
         case .appleSpeech: return "apple"
         case .soniox: return "soniox"
+        }
+    }
+
+    /// What the level meter's colour means while this provider runs. Its length is the
+    /// input level either way.
+    public var levelMeter: LevelMeterMeaning {
+        switch self {
+        case .appleSpeech: return .speechActivity
+        case .soniox: return .providerActivity
         }
     }
 

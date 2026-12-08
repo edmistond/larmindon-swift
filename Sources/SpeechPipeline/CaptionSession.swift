@@ -62,6 +62,9 @@ public final class CaptionSession {
     /// Optional factory for exercising lifecycle transitions without live microphone access.
     @ObservationIgnored
     var sourceFactory: ((TranscriptionSourceKind, TranscriptionMode) throws -> any TranscriptionSource)?
+    /// Test seam: builds the shared capture instead of opening a real input.
+    @ObservationIgnored
+    var captureFactory: ((TranscriptionMode) -> AudioCaptureSession)?
     private var localStopTask: Task<Void, Never>?
     private var activeSource: TranscriptionSource?
     private var activeCapture: AudioCaptureSession?
@@ -804,9 +807,8 @@ public final class CaptionSession {
     }
 
     private func handle(_ result: CaptionResult) {
-        // Server mode's meter is hot when the backend is returning words, not when the room
-        // is loud. On-device has no `activeCapture`, so this is a no-op there and the
-        // SpeechAnalyzer VAD keeps driving the colour.
+        // The meter's colour follows results, not loudness (see `LevelMeterMeaning`).
+        // Without session capture this is a no-op and the provider drives its own meter.
         if result.carriesTranscription {
             activeCapture?.noteProviderActivity()
         }
@@ -989,12 +991,15 @@ public final class CaptionSession {
                 "\(mode.providerName) can’t take audio from the app’s capture."
             )
         }
-        let capture = AudioCaptureSession(
-            inputDeviceID: routeManager.preferredInputDeviceID,
-            bufferFrameCount: audioBufferFrameCount,
-            voiceProcessingEnabled: requestedVoiceProcessingEnabled,
-            diagnostics: diagnostics
-        )
+        let capture =
+            captureFactory?(mode)
+            ?? AudioCaptureSession(
+                inputDeviceID: routeManager.preferredInputDeviceID,
+                bufferFrameCount: audioBufferFrameCount,
+                voiceProcessingEnabled: requestedVoiceProcessingEnabled,
+                levelMeter: mode.levelMeter,
+                diagnostics: diagnostics
+            )
         activeCapture = capture
         captureLevelTask = Task {
             for await snapshot in capture.levelUpdates {

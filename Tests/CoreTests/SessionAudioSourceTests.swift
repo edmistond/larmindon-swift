@@ -46,6 +46,7 @@ final class SessionAudioSourceTests: XCTestCase {
             credentialStore: StubCredentials()
         )
         session.sourceFactory = { _, _ in source }
+        session.useFakeCapture()
         return session
     }
 
@@ -60,8 +61,6 @@ final class SessionAudioSourceTests: XCTestCase {
         let source = FramesSource()
         let session = liveSession(source: source)
         XCTAssertTrue(session.startIfIdle(mode: .soniox))
-        // Capture itself may fail on a test host without a microphone; the provider is
-        // handed its frames before capture starts, which is what this checks.
         await waitUntil { source.receivedFrames || session.lastError != nil }
         XCTAssertTrue(source.receivedFrames)
         XCTAssertFalse(source.plainStartCalled)
@@ -71,7 +70,8 @@ final class SessionAudioSourceTests: XCTestCase {
     func testAudioConsumingModeWithoutTheCapabilityFailsWithAClearError() async {
         let session = liveSession(source: PlainSource())
         XCTAssertTrue(session.startIfIdle(mode: .soniox))
-        await waitUntil { session.lastError != nil }
+        // Start failure passes through Stopped while it tears down; wait for it to settle.
+        await waitUntil { session.canStartIfIdle && session.phase.isFailed }
         XCTAssertEqual(session.lastError, "Soniox can’t take audio from the app’s capture.")
         XCTAssertTrue(session.phase.isFailed)
         await session.stop()

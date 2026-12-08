@@ -74,3 +74,27 @@ final class LiveAudioStateTests: XCTestCase {
         )
     }
 }
+
+final class CaptureLevelReportingTests: XCTestCase {
+    func testEachProviderPicksItsMeterMeaning() {
+        XCTAssertEqual(TranscriptionMode.appleSpeech.levelMeter, .speechActivity)
+        XCTAssertEqual(TranscriptionMode.soniox.levelMeter, .providerActivity)
+        XCTAssertTrue(LevelMeterMeaning.speechActivity.makeReporter() is LiveAudioState)
+        XCTAssertTrue(LevelMeterMeaning.providerActivity.makeReporter() is ServerAudioLevelReporter)
+    }
+
+    func testSpeechActivityMeterPublishesRecognizedSpeechAtOnce() {
+        let reporter: any CaptureLevelReporting = LiveAudioState()
+        _ = reporter.reportLevel(0.5, observedCallbackFrameLength: 768)
+        let snapshot = reporter.reportProviderActivity()
+        XCTAssertEqual(snapshot?.speechDetected, true)
+        XCTAssertEqual(snapshot?.vadState, "Speech recognized")
+    }
+
+    func testProviderActivityMeterShowsActivityOnTheNextLevel() {
+        let reporter: any CaptureLevelReporting = ServerAudioLevelReporter(updateInterval: 0)
+        XCTAssertNil(reporter.reportProviderActivity())
+        let snapshot = reporter.reportLevel(0.5, observedCallbackFrameLength: 768)
+        XCTAssertEqual(snapshot?.speechDetected, true)
+    }
+}

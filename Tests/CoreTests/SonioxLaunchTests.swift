@@ -23,6 +23,7 @@ final class SonioxLaunchTests: XCTestCase {
                 diagnostics: DiagnosticRecorder(capacity: 100),
                 credentialStore: StubCredentials()
             )
+            session.useFakeCapture()
             XCTAssertTrue(session.startIfIdle(mode: .soniox))
             let deadline = ContinuousClock.now + .seconds(5)
             while session.lastError == nil, !session.store.isRunning, ContinuousClock.now < deadline {
