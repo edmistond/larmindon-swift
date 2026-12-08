@@ -157,13 +157,14 @@
           <li><a class="phase-link" href="#phase-4"><span>04</span> Unify capture for DSP</a></li>
           <li><a class="phase-link" href="#phase-5"><span>05</span> Enforce stable modules</a></li>
           <li><a href="#validation">Validation &amp; rollout</a></li>
+          <li><a href="#resume">Resume here</a></li>
           <li><a href="#starting-point">Where to begin</a></li>
           <li><a href="#left-alone">Deliberately left alone</a></li>
           <li><a href="#glossary">Glossary</a></li>
           <li><a href="#references">Evidence &amp; references</a></li>
         </ol>
       </nav>
-      <p class="rail-note">Phases 01–02 implemented.<br>Phase G implemented; G5 awaiting device check.<br>03A implemented.<br>Remaining phases are proposed.<br><br>Self-contained · works offline · print styles included</p>
+      <p class="rail-note">Phases 01–02 implemented.<br>Phase G implemented; G5 awaiting device check.<br>03A implemented.<br>04E LocalVQE implemented; see Resume here.<br>Remaining phases are proposed.<br><br>Self-contained · works offline · print styles included</p>
     </aside>
 
     <main id="main">
@@ -682,6 +683,60 @@
         <p>Use the previous implementation or the bypass profile as the comparison point. Avoid permanent duplicate production pipelines; transitional adapters should have a stated removal condition.</p>
       </section>
 
+      <section id="resume" aria-labelledby="resume-title">
+        <p class="eyebrow">Resume here · written 8 December 2026</p>
+        <h2 id="resume-title">Picking up the noise-reduction and recognizer work.</h2>
+        <div class="callout warm"><p><strong>State:</strong> branch <code>audio-pipeline-prep</code>, last code commit <code>dce0fc2</code>, plan <code>13ddd88</code> and this note. LocalVQE noise reduction (<a href="#task-4e">04E</a>) is implemented and deployed to David's iPhone, waiting on field recordings, mainly in the car. The FluidAudio recognizer spike (<a href="#task-4g">04G</a>) is researched, not started. Nothing is half-built.</p></div>
+
+        <h3>What exists</h3>
+        <ul>
+          <li><strong>Setting:</strong> Settings › Transcription › Noise reduction: Off (default), LocalVQE (v1.3, 4.8M parameters), LocalVQE small (v1.2, 1.3M). When it is on, a Chunk size picker offers 16 ms (default) or 256 ms per model call. Stored values: <code>noiseReductionMode</code> = <code>off</code> / <code>localvqe</code> / <code>localvqe_small</code>; <code>localVQEChunk</code> = <code>16ms</code> / <code>256ms</code>. Never change them. Read at Start into <code>SessionSettings.processing</code>; one setting for every provider and input.</li>
+          <li><strong>Code:</strong> <a href="../Sources/SpeechPipeline/LocalVQEProcessor.swift"><code>LocalVQEProcessor.swift</code></a> holds the processor (an <code>AudioFrameProcessor</code>), <code>LocalVQEConfiguration</code> (settings to export), and <code>LocalVQEModel</code> (loads each export once per process, CPU only, and validates it). <code>CaptionSession.loadNoiseReduction()</code> loads it off the main actor before capture starts; the stage's <code>makeProcessors</code> builds the processor. <code>AudioFrameProcessor.diagnosticFields</code> lets a processor add counters to <code>processing_stopped</code>. Settings in <code>UserPreferences.swift</code> (<code>NoiseReductionMode</code>, <code>LocalVQEChunk</code>) and <code>SessionSettings.swift</code> (<code>ProcessingSettings</code>); UI in <code>PreferencesView.swift</code>. Tests: <code>LocalVQEProcessorTests</code>, <code>SessionSettingsTests</code>.</li>
+          <li><strong>How it runs:</strong> converts any capture format to 16 kHz mono float, feeds the model 256 or 4,096 samples per call with a silent far-end reference (so it only denoises and dereverberates), and carries the recurrent state, which the export exposes as <code>in_*</code>/<code>out_*</code> tensors, from one call to the next. It drops the first 256 output samples so output lines up with input (16 ms delay, plus the chunk wait at 256 ms). Output stays 16 kHz mono for every provider. A failed call passes its audio through unprocessed and resets state; a model that will not load logs <code>processing_stage_unavailable</code> and the session runs in bypass. Mirrors FluidAudio's <code>LocalVqeStream</code>, but synchronous and without the FluidAudio package.</li>
+          <li><strong>Models:</strong> all four exports committed in <code>Sources/Models/LocalVQE</code> (about 49 MB in the app; the two chunk sizes of a checkpoint share identical weights, so git stores them once). <a href="../scripts/fetch-localvqe-model.sh"><code>scripts/fetch-localvqe-model.sh</code></a> refetches and checks them against Hugging Face <code>FluidInference/localvqe-coreml</code> at revision <code>4205430781c2</code> (Apache-2.0; upstream <code>localai-org/LocalVQE</code>). Bundled through <code>.folderReference</code> in <code>Project.swift</code> and <code>.copy("Models")</code> in <code>Package.swift</code>; found under <code>Models/LocalVQE</code> in the framework bundle.</li>
+          <li><strong>Verified:</strong> unit tests on macOS and the iOS simulator. The model loads, emits 16 kHz mono, keeps silence silent, cuts steady white noise by more than half, and gives the same audio at both chunk sizes (within 1e-4). Not verified: whether it improves captions.</li>
+        </ul>
+
+        <h3>Decisions, and why</h3>
+        <ul>
+          <li><strong>Bundled, not downloaded:</strong> noise reduction matters most where there is no signal; a party with no signal started this work.</li>
+          <li><strong>Core ML directly, not FluidAudio:</strong> keeps the first external dependency until 04G shows the package earns its place.</li>
+          <li><strong>One global setting:</strong> the layered per-provider and per-input rules (04E design constraint) wait for replay evidence.</li>
+          <li><strong>Separate from voice processing:</strong> the point is processing that works with voice processing off, so microphone and polar-pattern selection keep working.</li>
+          <li><strong>256 ms exists for comparison:</strong> the audio is identical, so it changes CPU and delivery only. David suspects delivery matters to Soniox (FLAC has seemed slightly more accurate than PCM, though the samples are identical).</li>
+        </ul>
+
+        <h3>Field results so far</h3>
+        <div class="table-wrap">
+          <table>
+            <caption>iPhone 15 Pro Max (<code>iPhone16,2</code>), iOS 27.2.1, built-in mic, Soniox Opus, voice processing on</caption>
+            <thead><tr><th scope="col">Session</th><th scope="col">App CPU, share of one core</th><th scope="col">Stage time</th></tr></thead>
+            <tbody>
+              <tr><td><code>030EE9DE</code>, 8 Dec 17:47, bypass</td><td>9–10%</td><td>about 17 µs per buffer</td></tr>
+              <tr><td><code>7673F7AB</code>, 8 Dec 21:22, LocalVQE v1.3 16 ms (recording “FirstVQETest”)</td><td>38%</td><td>mean 32 ms, worst 45 ms per 100 ms buffer, 0 failures, 0 lost</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>For scale, FluidAudio's M5 Pro figures: v1.3 at 1.2 ms per 16 ms call, 7.1 ms per 256 ms call; v1.2 at 0.7 and 4.2 ms. The iPhone ran v1.3 at about 5 ms per 16 ms, roughly 4× slower. That first run had voice processing on, which had already removed the noise (floor −70 to −84 dBFS), so it shows cost, not benefit. David's impression was some improvement, which he called too vibes-based to judge.</p>
+
+        <h3>Next, in order</h3>
+        <ol>
+          <li><strong>Read the car recordings David brings back</strong> (voice processing off, recording on, labeled). From diagnostics: CPU per variant and stage time. Then replay each recording on the Mac (04D) with noise reduction off, v1.3, and v1.2, through Apple and Soniox, and compare captions, with 04F scoring once it exists.</li>
+          <li><strong>Pick defaults from that:</strong> which checkpoint, which chunk size, and whether noise reduction should stay off unless chosen.</li>
+          <li><strong>Settle PCM against FLAC</strong> by replaying one recording through both Soniox encodings, and 256 ms against 16 ms delivery the same way.</li>
+          <li><strong>Then 04G:</strong> the Cohere Transcribe 2 Nano spike on its own branch, as written in 04G (parameters from Simon Willison's code are there). It needs a pre-roll ring buffer of about 500 ms; port the one in the Rust Larmindon at <code>~/projects/transcription_tools</code> rather than writing a new one (not yet read).</li>
+        </ol>
+
+        <h3>How to read a field session</h3>
+        <p>David sends two zips: a recording folder (<code>audio.caf</code>, <code>captions.jsonl</code>, <code>recording.json</code>) and a <code>larmindon-diagnostics-*</code> bundle (<code>events.jsonl</code> for that session, <code>diagnostics.sqlite</code> for every stored session, <code>manifest.json</code>). Unzip each into its own scratch folder.</p>
+        <ul>
+          <li><strong><code>recording.json</code>:</strong> <code>voiceProcessingActive</code>, <code>route.active_input_kind</code> (<code>CarAudio</code> for CarPlay), <code>route.sample_rate</code>, <code>microphone</code>, <code>label</code>. The audio is tapped <em>before</em> the stage, so it is what LocalVQE received, and replay can apply any variant to it.</li>
+          <li><strong>Events:</strong> <code>processing_started.stages</code> names the export (<code>localvqe-v1.3-16ms</code>, or <code>bypass</code>). <code>processing_stopped</code>: <code>mean_processing_us</code> and <code>max_processing_us</code> are per capture buffer (about 100 ms on iOS), and <code>localvqe_calls</code>, <code>localvqe_failed_calls</code>, <code>localvqe_samples_per_call</code>, <code>overflowed</code>. Sessions before <code>dce0fc2</code> say <code>localvqe</code> and <code>localvqe_hops</code>. Also useful: <code>capture_started</code> (voice processing actually active), <code>capture_aggregate</code> (RMS and peak dBFS), <code>audio_send_window</code> and <code>run_completed</code> (Soniox).</li>
+          <li><strong>CPU:</strong> <code>sample</code> events every 30 s carry cumulative <code>cpu_user_ms</code> and <code>cpu_system_ms</code>. The change between two samples divided by the elapsed time is the share of one core. In <code>diagnostics.sqlite</code>: <code>select session_id, ts, name, fields from events where name in ('sample','processing_started','processing_stopped','run_started') order by session_id, ts</code>, where <code>fields</code> is JSON. <code>run_started</code> shows the Soniox codec and bitrate, so compare like with like.</li>
+          <li><strong>Noise floor:</strong> <code>afconvert -f WAVE -d LEI16 audio.caf audio.wav</code>, then RMS and 10th-percentile level per 2 s window. A floor near −70 dBFS or lower while noise was audible means voice processing already removed it.</li>
+        </ul>
+      </section>
+
       <section id="starting-point" aria-labelledby="starting-title">
         <p class="eyebrow">Where to begin</p>
         <h2 id="starting-title">The first useful milestone.</h2>
@@ -701,9 +756,9 @@
               <tr><td>6 ✓</td><td><a href="#task-3b">03B</a>, trimmed: audio-input capability, no Soniox downcast · <strong>done</strong></td><td>Low</td><td>Existing Soniox lifecycle tests unchanged</td></tr>
               <tr><td>7 ✓</td><td><a href="#task-4a">04A</a> Apple's recognizer onto shared capture, then delete its private capture · <strong>done</strong> (Mac check open)</td><td>High, needs hardware</td><td>Lifecycle tests; the device matrix in 04A</td></tr>
               <tr><td>8 ✓</td><td><a href="#task-4c">04C</a> bypass stage off the main actor (with <a href="#task-4b">04B</a> metadata as needed) · <strong>done</strong></td><td>Medium</td><td>Bit-identical bypass tests; latency and drop counts in diagnostics</td></tr>
-              <tr><td>9</td><td><a href="#task-4d">04D</a> record and replay · <strong>recorder and list done</strong>, replay next</td><td>Medium</td><td>Replay through bypass reproduces provider input</td></tr>
+              <tr><td>9 ✓</td><td><a href="#task-4d">04D</a> record and replay · <strong>done</strong> (Mac replay check open)</td><td>Medium</td><td>Replay through bypass reproduces provider input</td></tr>
               <tr><td>10</td><td><a href="#task-4f">04F</a> score replays against a Whisper reference (audio-time captions first)</td><td>Medium</td><td>One recording scored live vs replay settings</td></tr>
-              <tr><td>11</td><td><a href="#task-4e">04E</a> high-pass, AGC, VAD labels, then noise suppression</td><td>Experimental</td><td>Replays and field use against the voice-processing baseline</td></tr>
+              <tr><td>11</td><td><a href="#task-4e">04E</a> high-pass, AGC, VAD labels, then noise suppression · <strong>LocalVQE done</strong>, awaiting field recordings (<a href="#resume">resume here</a>)</td><td>Experimental</td><td>Replays and field use against the voice-processing baseline</td></tr>
               <tr><td>Any time</td><td><a href="#task-g4">G4</a> level throttle and <a href="#task-g5">G5</a> finalized-list isolation · <strong>done</strong> (G5 awaiting device check)</td><td>Low / medium</td><td>Phone pass each; independent of the provider work</td></tr>
               <tr><td>When needed</td><td>Rest of 03B, 03C, and a FluidAudio or other recognizer adapter; 05A–05B</td><td>Medium</td><td>As those tasks specify</td></tr>
             </tbody>
