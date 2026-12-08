@@ -39,12 +39,52 @@ final class LocalVQEProcessorTests: XCTestCase {
         (samples.reduce(0) { $0 + $1 * $1 } / Float(max(1, samples.count))).squareRoot()
     }
 
-    private func makeProcessor() async throws -> LocalVQEProcessor {
-        try LocalVQEProcessor(model: await LocalVQEModel.shared())
+    private static let v13 = LocalVQEConfiguration(checkpoint: .v13, chunk: .ms16)
+    private static let allExports: [LocalVQEConfiguration] = [.v13, .v12].flatMap { checkpoint in
+        LocalVQEChunk.allCases.map { LocalVQEConfiguration(checkpoint: checkpoint, chunk: $0) }
     }
 
-    func testModelIsBundled() {
-        XCTAssertNotNil(LocalVQEModel.bundledURL())
+    private func makeProcessor(_ configuration: LocalVQEConfiguration = v13) async throws -> LocalVQEProcessor {
+        try LocalVQEProcessor(model: await LocalVQEModel.shared(configuration))
+    }
+
+    func testEveryExportIsBundledAndLoads() async throws {
+        for configuration in Self.allExports {
+            XCTAssertNotNil(LocalVQEModel.bundledURL(configuration), configuration.resourceName)
+            let processor = try await makeProcessor(configuration)
+            XCTAssertEqual(processor.samplesPerCall, configuration.chunk.samplesPerCall)
+            XCTAssertEqual(processor.id, configuration.stageID)
+        }
+    }
+
+    func testSettingsChooseTheExport() {
+        XCTAssertNil(LocalVQEConfiguration(ProcessingSettings(noiseReduction: .off, localVQEChunk: .ms256)))
+        XCTAssertEqual(
+            LocalVQEConfiguration(ProcessingSettings(noiseReduction: .localVQESmall, localVQEChunk: .ms256)),
+            LocalVQEConfiguration(checkpoint: .v12, chunk: .ms256)
+        )
+        XCTAssertEqual(Self.v13.stageID, "localvqe-v1.3-16ms")
+        XCTAssertEqual(Self.v13.resourceName, "localvqe-v1.3-4.8M-16ms")
+    }
+
+    /// The chunk size changes how many calls are made, not the audio: the same input through
+    /// the 16 ms and 256 ms exports of one checkpoint should match sample for sample, up to
+    /// float rounding, over the samples both have emitted.
+    func testChunkSizesGiveTheSameAudio() async throws {
+        var generator = SystemRandomNumberGenerator()
+        let input = (0..<Int(Self.captureRate * 2)).map { index in
+            0.1 * sin(Float(index) * 0.03) + Float.random(in: -0.02...0.02, using: &generator)
+        }
+        for checkpoint in [LocalVQEConfiguration.Checkpoint.v13, .v12] {
+            let short = try run(
+                try await makeProcessor(LocalVQEConfiguration(checkpoint: checkpoint, chunk: .ms16)), input)
+            let long = try run(
+                try await makeProcessor(LocalVQEConfiguration(checkpoint: checkpoint, chunk: .ms256)), input)
+            let shared = min(short.count, long.count)
+            XCTAssertGreaterThan(shared, Int(LocalVQEProcessor.sampleRate))
+            let worst = zip(short.prefix(shared), long.prefix(shared)).map { abs($0 - $1) }.max() ?? 0
+            XCTAssertLessThan(worst, 1e-4, "\(checkpoint.rawValue) differs by \(worst)")
+        }
     }
 
     func testOutputIs16kMonoAndKeepsPaceWithInput() async throws {
@@ -56,7 +96,7 @@ final class LocalVQEProcessorTests: XCTestCase {
         let expected = Int(LocalVQEProcessor.sampleRate * seconds)
         XCTAssertLessThanOrEqual(output.count, expected - LocalVQEProcessor.hopSize)
         XCTAssertGreaterThan(output.count, expected - 3 * LocalVQEProcessor.hopSize)
-        XCTAssertEqual(processor.diagnosticFields["localvqe_failed_hops"], "0")
+        XCTAssertEqual(processor.diagnosticFields["localvqe_failed_calls"], "0")
     }
 
     func testSilenceStaysSilent() async throws {
@@ -79,14 +119,14 @@ final class LocalVQEProcessorTests: XCTestCase {
     }
 
     func testStageReportsTheProcessorAndItsCounters() async throws {
-        let model = try await LocalVQEModel.shared()
+        let model = try await LocalVQEModel.shared(Self.v13)
         let diagnostics = DiagnosticRecorder(capacity: 100)
         let stage = AudioProcessingStage(
             voiceProcessingRequested: false,
             diagnostics: diagnostics,
             makeProcessors: { [(try? LocalVQEProcessor(model: model))].compactMap { $0 } }
         )
-        XCTAssertEqual(stage.profile.diagnosticFields["stages"], "localvqe")
+        XCTAssertEqual(stage.profile.diagnosticFields["stages"], "localvqe-v1.3-16ms")
 
         let frames = (0..<10).map { _ in
             CapturedAudioFrame(buffer: buffer([Float](repeating: 0, count: Int(Self.captureFrames))[...]))
@@ -98,8 +138,8 @@ final class LocalVQEProcessorTests: XCTestCase {
             })
         let stopped = await diagnostics.snapshot().last { $0.name == "processing_stopped" }
         // 7,680 samples at 48 kHz is ten hops at 16 kHz; the resampler may still hold part of one.
-        let hops = Int(stopped?.fields["localvqe_hops"] ?? "") ?? 0
-        XCTAssertTrue((9...10).contains(hops), "hops \(hops)")
-        XCTAssertEqual(stopped?.fields["localvqe_failed_hops"], "0")
+        let calls = Int(stopped?.fields["localvqe_calls"] ?? "") ?? 0
+        XCTAssertTrue((9...10).contains(calls), "calls \(calls)")
+        XCTAssertEqual(stopped?.fields["localvqe_failed_calls"], "0")
     }
 }

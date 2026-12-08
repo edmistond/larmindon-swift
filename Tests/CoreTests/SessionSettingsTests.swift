@@ -74,8 +74,17 @@ final class SessionSettingsTests: XCTestCase {
         defaults.set("localvqe", forKey: "noiseReductionMode")
         XCTAssertEqual(SessionSettings.load(from: defaults).processing.noiseReduction, .localVQE)
 
+        defaults.set("localvqe_small", forKey: "noiseReductionMode")
+        XCTAssertEqual(SessionSettings.load(from: defaults).processing.noiseReduction, .localVQESmall)
+
         defaults.set("rnnoise", forKey: "noiseReductionMode")
         XCTAssertEqual(SessionSettings.load(from: defaults).processing.noiseReduction, .off)
+
+        XCTAssertEqual(SessionSettings.load(from: defaults).processing.localVQEChunk, .ms16)
+        defaults.set("256ms", forKey: "localVQEChunk")
+        XCTAssertEqual(SessionSettings.load(from: defaults).processing.localVQEChunk, .ms256)
+        defaults.set("1s", forKey: "localVQEChunk")
+        XCTAssertEqual(SessionSettings.load(from: defaults).processing.localVQEChunk, .ms16)
     }
 
     func testMalformedValuesFallBackToDefaults() {

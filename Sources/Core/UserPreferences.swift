@@ -495,8 +495,11 @@ public enum VoiceProcessingPreference {
 /// values must never change.
 public enum NoiseReductionMode: String, CaseIterable, Identifiable, Sendable {
     case off
-    /// LocalVQE v1.3: neural noise suppression and dereverberation. Resamples to 16 kHz mono.
+    /// LocalVQE v1.3 (4.8M parameters): neural noise suppression and dereverberation.
+    /// Resamples to 16 kHz mono.
     case localVQE = "localvqe"
+    /// LocalVQE v1.2 (1.3M parameters): the same job at about a quarter of the CPU.
+    case localVQESmall = "localvqe_small"
 
     public static let storageKey = "noiseReductionMode"
     public static let defaultValue = NoiseReductionMode.off
@@ -509,6 +512,40 @@ public enum NoiseReductionMode: String, CaseIterable, Identifiable, Sendable {
             return "Off"
         case .localVQE:
             return "LocalVQE (experimental)"
+        case .localVQESmall:
+            return "LocalVQE small (experimental)"
+        }
+    }
+}
+
+/// How much audio each LocalVQE model call takes. The audio out is identical either way;
+/// a longer chunk makes fewer calls (less CPU) and adds up to its length in delay.
+/// Stored raw values must never change.
+public enum LocalVQEChunk: String, CaseIterable, Identifiable, Sendable {
+    case ms16 = "16ms"
+    case ms256 = "256ms"
+
+    public static let storageKey = "localVQEChunk"
+    public static let defaultValue = LocalVQEChunk.ms16
+
+    public var id: String { rawValue }
+
+    /// Audio samples per model call, at 16 kHz.
+    public var samplesPerCall: Int {
+        switch self {
+        case .ms16:
+            return 256
+        case .ms256:
+            return 4_096
+        }
+    }
+
+    public var title: String {
+        switch self {
+        case .ms16:
+            return "16 ms (lowest delay)"
+        case .ms256:
+            return "256 ms (less CPU)"
         }
     }
 }

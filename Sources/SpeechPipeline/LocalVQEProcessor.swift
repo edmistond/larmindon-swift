@@ -7,8 +7,9 @@ import Foundation
 /// played. Run here with a silent reference, since the app plays nothing while captioning,
 /// so it only suppresses noise and reverb (plan 04E).
 ///
-/// The bundled export is FluidAudio's Core ML conversion (v1.3, 4.8M parameters, one
-/// 16 ms hop per call), fetched by `scripts/fetch-localvqe-model.sh`. Every recurrent
+/// The bundled exports are FluidAudio's Core ML conversions (v1.3 with 4.8M parameters,
+/// v1.2 with 1.3M; 16 ms or 256 ms per call), fetched by `scripts/fetch-localvqe-model.sh`.
+/// Both chunk sizes produce the same audio; the longer one makes 16 times fewer calls. Every recurrent
 /// state is an explicit `in_*` input with a matching `out_*` output; each call's outputs
 /// become the next call's inputs. Mirrors FluidAudio's `LocalVqeStream`, synchronously,
 /// because the processing stage already runs off the audio callback and the main actor.
@@ -18,10 +19,13 @@ import Foundation
 final class LocalVQEProcessor: AudioFrameProcessor {
     static let stageID = "localvqe"
     static let sampleRate = 16_000.0
-    /// Samples per model call: one 16 ms hop.
+    /// The model's step: 16 ms at 16 kHz. A call takes one or more.
     static let hopSize = 256
 
-    let id = LocalVQEProcessor.stageID
+    /// Names the checkpoint and chunk, such as `localvqe-v1.3-16ms`, so a run's profile
+    /// says which was used.
+    let id: String
+    let samplesPerCall: Int
 
     private let model: MLModel
     private let converter: DynamicAudioBufferConverter
@@ -37,12 +41,14 @@ final class LocalVQEProcessor: AudioFrameProcessor {
     /// The first hop out covers time before the first input and is dropped, so output
     /// sample `i` lines up with input sample `i`, 16 ms later.
     private var leadingSamplesToDrop = LocalVQEProcessor.hopSize
-    private var hops = 0
-    private var failedHops = 0
+    private var calls = 0
+    private var failedCalls = 0
     private var lastFailure: String?
 
     init(model: LocalVQEModel) throws {
         self.model = model.model
+        id = model.configuration.stageID
+        samplesPerCall = model.configuration.chunk.samplesPerCall
         guard
             let format = AVAudioFormat(
                 commonFormat: .pcmFormatFloat32,
@@ -64,8 +70,8 @@ final class LocalVQEProcessor: AudioFrameProcessor {
         else {
             throw LocalVQEModelError.invalidModel("missing mic, ref, or enhanced")
         }
-        guard micShape.map(\.intValue).reduce(1, *) == Self.hopSize, referenceShape == micShape else {
-            throw LocalVQEModelError.invalidModel("expected \(Self.hopSize) samples per call")
+        guard micShape.map(\.intValue).reduce(1, *) == samplesPerCall, referenceShape == micShape else {
+            throw LocalVQEModelError.invalidModel("expected \(samplesPerCall) samples per call")
         }
         micInput = try MLMultiArray(shape: micShape, dataType: .float32)
         referenceInput = try MLMultiArray(shape: referenceShape, dataType: .float32)
@@ -92,8 +98,9 @@ final class LocalVQEProcessor: AudioFrameProcessor {
 
     var diagnosticFields: [String: String] {
         var fields = [
-            "localvqe_hops": String(hops),
-            "localvqe_failed_hops": String(failedHops),
+            "localvqe_calls": String(calls),
+            "localvqe_failed_calls": String(failedCalls),
+            "localvqe_samples_per_call": String(samplesPerCall),
         ]
         if let lastFailure {
             fields["localvqe_last_failure"] = lastFailure
@@ -101,8 +108,8 @@ final class LocalVQEProcessor: AudioFrameProcessor {
         return fields
     }
 
-    /// Returns every enhanced sample completed by this buffer, or nil while the first hop
-    /// is still filling.
+    /// Returns every enhanced sample completed by this buffer, or nil while a call's worth
+    /// of audio is still filling.
     func process(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
         guard let converted = converter.convert(buffer), let channel = converted.floatChannelData?[0] else {
             return nil
@@ -111,9 +118,9 @@ final class LocalVQEProcessor: AudioFrameProcessor {
 
         var output: [Float] = []
         var offset = 0
-        while pending.count - offset >= Self.hopSize {
-            output.append(contentsOf: enhance(pending[offset..<offset + Self.hopSize]))
-            offset += Self.hopSize
+        while pending.count - offset >= samplesPerCall {
+            output.append(contentsOf: enhance(pending[offset..<offset + samplesPerCall]))
+            offset += samplesPerCall
         }
         if offset > 0 {
             pending.removeFirst(offset)
@@ -126,12 +133,12 @@ final class LocalVQEProcessor: AudioFrameProcessor {
         return makeBuffer(output)
     }
 
-    /// One model call. On failure the hop passes through unprocessed and the recurrent
+    /// One model call. On failure the chunk passes through unprocessed and the recurrent
     /// state restarts, so captions continue and the failure is counted, not fatal.
-    private func enhance(_ hop: ArraySlice<Float>) -> [Float] {
-        hops += 1
+    private func enhance(_ chunk: ArraySlice<Float>) -> [Float] {
+        calls += 1
         micInput.withUnsafeMutableBufferPointer(ofType: Float.self) { pointer, _ in
-            _ = pointer.initialize(from: hop)
+            _ = pointer.initialize(from: chunk)
         }
         var features: [String: Any] = ["mic": micInput, "ref": referenceInput]
         for name in stateNames {
@@ -151,14 +158,14 @@ final class LocalVQEProcessor: AudioFrameProcessor {
             guard let enhanced = output.featureValue(for: "enhanced")?.multiArrayValue else {
                 throw LocalVQEModelError.invalidModel("missing enhanced")
             }
-            return Self.floats(enhanced, count: Self.hopSize)
+            return Self.floats(enhanced, count: samplesPerCall)
         } catch {
-            failedHops += 1
+            failedCalls += 1
             lastFailure = error.localizedDescription
             if let fresh = try? Self.zeroStates(names: stateNames, shapes: stateShapes) {
                 states = fresh
             }
-            return Array(hop)
+            return Array(chunk)
         }
     }
 
@@ -220,48 +227,96 @@ enum LocalVQEModelError: LocalizedError {
     }
 }
 
-/// The loaded LocalVQE model, shared by every session in the process. Predictions run
-/// from one processing stage at a time.
+/// Which LocalVQE export to run: checkpoint and chunk size.
+struct LocalVQEConfiguration: Hashable, Sendable {
+    enum Checkpoint: String, Sendable {
+        case v13 = "v1.3"
+        case v12 = "v1.2"
+
+        var fileStem: String {
+            switch self {
+            case .v13:
+                return "localvqe-v1.3-4.8M"
+            case .v12:
+                return "localvqe-v1.2-1.3M"
+            }
+        }
+    }
+
+    var checkpoint: Checkpoint
+    var chunk: LocalVQEChunk
+
+    /// The configuration a session's settings ask for, or nil when noise reduction is off.
+    init?(_ settings: ProcessingSettings) {
+        switch settings.noiseReduction {
+        case .off:
+            return nil
+        case .localVQE:
+            checkpoint = .v13
+        case .localVQESmall:
+            checkpoint = .v12
+        }
+        chunk = settings.localVQEChunk
+    }
+
+    init(checkpoint: Checkpoint, chunk: LocalVQEChunk) {
+        self.checkpoint = checkpoint
+        self.chunk = chunk
+    }
+
+    var resourceName: String { "\(checkpoint.fileStem)-\(chunk.rawValue)" }
+    var stageID: String { "\(LocalVQEProcessor.stageID)-\(checkpoint.rawValue)-\(chunk.rawValue)" }
+}
+
+/// A loaded LocalVQE model, shared by every session in the process that asks for the same
+/// export. Predictions run from one processing stage at a time.
 final class LocalVQEModel: @unchecked Sendable {
-    static let resourceName = "localvqe-v1.3-4.8M-16ms"
-
     let model: MLModel
+    let configuration: LocalVQEConfiguration
 
-    private init(model: MLModel) {
+    private init(model: MLModel, configuration: LocalVQEConfiguration) {
         self.model = model
+        self.configuration = configuration
     }
 
-    /// Loads once per process, off the main actor. Fp32 weights on the CPU: the per-hop
-    /// graph is too small for the Neural Engine to pay off (FluidAudio's measurements).
-    static func shared() async throws -> LocalVQEModel {
-        try await Loader.shared.model()
+    /// Loads each export once per process, off the main actor. Fp32 weights on the CPU:
+    /// the graph is too small for the Neural Engine to pay off (FluidAudio's measurements).
+    static func shared(_ configuration: LocalVQEConfiguration) async throws -> LocalVQEModel {
+        try await Loader.shared.model(configuration)
     }
 
-    static func bundledURL() -> URL? {
+    static func bundledURL(_ configuration: LocalVQEConfiguration) -> URL? {
         #if SWIFT_PACKAGE
         let bundle = Bundle.module
         #else
         let bundle = Bundle(for: LocalVQEModel.self)
         #endif
-        return bundle.url(forResource: resourceName, withExtension: "mlmodelc", subdirectory: "Models/LocalVQE")
+        return bundle.url(
+            forResource: configuration.resourceName,
+            withExtension: "mlmodelc",
+            subdirectory: "Models/LocalVQE"
+        )
     }
 
     private actor Loader {
         static let shared = Loader()
-        private var loaded: LocalVQEModel?
+        private var loaded: [LocalVQEConfiguration: LocalVQEModel] = [:]
 
-        func model() throws -> LocalVQEModel {
-            if let loaded { return loaded }
-            guard let url = LocalVQEModel.bundledURL() else {
+        func model(_ configuration: LocalVQEConfiguration) throws -> LocalVQEModel {
+            if let model = loaded[configuration] { return model }
+            guard let url = LocalVQEModel.bundledURL(configuration) else {
                 throw LocalVQEModelError.missingResource
             }
-            let configuration = MLModelConfiguration()
-            configuration.computeUnits = .cpuOnly
-            let model = LocalVQEModel(model: try MLModel(contentsOf: url, configuration: configuration))
+            let modelConfiguration = MLModelConfiguration()
+            modelConfiguration.computeUnits = .cpuOnly
+            let model = LocalVQEModel(
+                model: try MLModel(contentsOf: url, configuration: modelConfiguration),
+                configuration: configuration
+            )
             // Checks the export's inputs and outputs once, so a session never starts with a
             // model its processor would reject.
             _ = try LocalVQEProcessor(model: model)
-            loaded = model
+            loaded[configuration] = model
             return model
         }
     }

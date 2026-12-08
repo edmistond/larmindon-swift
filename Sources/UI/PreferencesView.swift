@@ -18,6 +18,8 @@ public struct PreferencesView: View {
     private var voiceProcessingEnabled = VoiceProcessingPreference.defaultValue
     @AppStorage(NoiseReductionMode.storageKey)
     private var noiseReductionRaw = NoiseReductionMode.defaultValue.rawValue
+    @AppStorage(LocalVQEChunk.storageKey)
+    private var localVQEChunkRaw = LocalVQEChunk.defaultValue.rawValue
     @AppStorage(ProfanityFilterPreference.storageKey)
     private var profanityFilterEnabled = ProfanityFilterPreference.defaultValue
     @AppStorage(AudioRecordingPreference.enabledStorageKey)
@@ -116,8 +118,15 @@ public struct PreferencesView: View {
                         Text(mode.title).tag(mode.rawValue)
                     }
                 }
+                if noiseReductionRaw != NoiseReductionMode.off.rawValue {
+                    Picker("Chunk size", selection: $localVQEChunkRaw) {
+                        ForEach(LocalVQEChunk.allCases) { chunk in
+                            Text(chunk.title).tag(chunk.rawValue)
+                        }
+                    }
+                }
                 Text(
-                    "The app’s own noise and reverb reduction, for every provider. Works with voice processing off, so microphone choice stays available. Takes effect the next time capture starts."
+                    "The app’s own noise and reverb reduction, for every provider. Works with voice processing off, so microphone choice stays available. Small uses about a quarter of the CPU. Both chunk sizes give the same audio; 256 ms uses less CPU and adds up to a quarter second of delay. Takes effect the next time capture starts."
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)

@@ -68,7 +68,9 @@ public struct SessionSettings: Equatable, Sendable {
             ),
             processing: ProcessingSettings(
                 noiseReduction: stored.enumValue(NoiseReductionMode.self, NoiseReductionMode.storageKey)
-                    ?? NoiseReductionMode.defaultValue
+                    ?? NoiseReductionMode.defaultValue,
+                localVQEChunk: stored.enumValue(LocalVQEChunk.self, LocalVQEChunk.storageKey)
+                    ?? LocalVQEChunk.defaultValue
             )
         )
     }
@@ -79,9 +81,14 @@ public struct SessionSettings: Equatable, Sendable {
 /// per-input rules.
 public struct ProcessingSettings: Equatable, Sendable {
     public var noiseReduction: NoiseReductionMode
+    public var localVQEChunk: LocalVQEChunk
 
-    public init(noiseReduction: NoiseReductionMode = NoiseReductionMode.defaultValue) {
+    public init(
+        noiseReduction: NoiseReductionMode = NoiseReductionMode.defaultValue,
+        localVQEChunk: LocalVQEChunk = LocalVQEChunk.defaultValue
+    ) {
         self.noiseReduction = noiseReduction
+        self.localVQEChunk = localVQEChunk
     }
 }
 

@@ -1104,20 +1104,16 @@ public final class CaptionSession {
     /// that will not load is logged and the session runs without it, which
     /// `processing_started` then shows as bypass.
     private func loadNoiseReduction() async -> LocalVQEModel? {
-        switch settings.processing.noiseReduction {
-        case .off:
+        guard let configuration = LocalVQEConfiguration(settings.processing) else { return nil }
+        do {
+            return try await LocalVQEModel.shared(configuration)
+        } catch {
+            await diagnostics.record(
+                category: "audio",
+                name: "processing_stage_unavailable",
+                fields: ["stage": configuration.stageID, "error": error.localizedDescription]
+            )
             return nil
-        case .localVQE:
-            do {
-                return try await LocalVQEModel.shared()
-            } catch {
-                await diagnostics.record(
-                    category: "audio",
-                    name: "processing_stage_unavailable",
-                    fields: ["stage": LocalVQEProcessor.stageID, "error": error.localizedDescription]
-                )
-                return nil
-            }
         }
     }
 
