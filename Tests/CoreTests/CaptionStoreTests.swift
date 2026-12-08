@@ -23,6 +23,26 @@ final class CaptionStoreTests: XCTestCase {
         XCTAssertNil(store.volatileTail)
     }
 
+    func testIsEmptyAgreesWithFullTranscript() {
+        let store = CaptionStore()
+        XCTAssertTrue(store.isEmpty)
+        XCTAssertEqual(store.isEmpty, store.fullTranscript.isEmpty)
+
+        store.replaceVolatile("   ")
+        XCTAssertTrue(store.isEmpty)
+        XCTAssertEqual(store.isEmpty, store.fullTranscript.isEmpty)
+
+        store.replaceVolatile("tail")
+        XCTAssertFalse(store.isEmpty)
+        XCTAssertEqual(store.isEmpty, store.fullTranscript.isEmpty)
+
+        store.appendFinalized("final")
+        XCTAssertFalse(store.isEmpty)
+
+        store.clear()
+        XCTAssertTrue(store.isEmpty)
+    }
+
     func testClearRemovesFinalizedAndVolatileText() {
         let store = CaptionStore()
 

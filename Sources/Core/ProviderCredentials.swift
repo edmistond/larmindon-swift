@@ -8,6 +8,14 @@ public protocol ProviderCredentialStore: Sendable {
     func removeCredential(for provider: ServerProviderID) throws
 }
 
+extension Notification.Name {
+    /// Posted after a provider credential is saved or removed, so views that cache whether
+    /// one exists can refresh instead of querying the Keychain on every redraw.
+    public static let providerCredentialsDidChange = Notification.Name(
+        "LarmindonProviderCredentialsDidChange"
+    )
+}
+
 public struct KeychainProviderCredentialStore: ProviderCredentialStore {
     private let service = "com.davidedmiston.larmindon.provider-credentials"
 
@@ -51,6 +59,7 @@ public struct KeychainProviderCredentialStore: ProviderCredentialStore {
             [kSecValueData as String: data] as CFDictionary
         )
         if updateStatus == errSecSuccess {
+            postChange(for: provider)
             return
         }
         guard updateStatus == errSecItemNotFound else {
@@ -65,6 +74,7 @@ public struct KeychainProviderCredentialStore: ProviderCredentialStore {
         guard addStatus == errSecSuccess else {
             throw ProviderCredentialError.keychain(addStatus)
         }
+        postChange(for: provider)
     }
 
     public func removeCredential(for provider: ServerProviderID) throws {
@@ -72,6 +82,15 @@ public struct KeychainProviderCredentialStore: ProviderCredentialStore {
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw ProviderCredentialError.keychain(status)
         }
+        postChange(for: provider)
+    }
+
+    private func postChange(for provider: ServerProviderID) {
+        NotificationCenter.default.post(
+            name: .providerCredentialsDidChange,
+            object: nil,
+            userInfo: ["provider": provider.rawValue]
+        )
     }
 
     private func baseQuery(for provider: ServerProviderID) -> [String: Any] {

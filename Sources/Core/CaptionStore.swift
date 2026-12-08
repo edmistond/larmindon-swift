@@ -22,6 +22,12 @@ public final class CaptionStore {
         volatileCaptions.last
     }
 
+    /// True when there is nothing to copy or export. Cheaper than testing
+    /// `fullTranscript.isEmpty`, which renders the whole transcript to find out.
+    public var isEmpty: Bool {
+        finalizedChunks.isEmpty && volatileCaptions.isEmpty
+    }
+
     public func clear() {
         finalizedChunks.removeAll()
         volatileCaptions.removeAll()

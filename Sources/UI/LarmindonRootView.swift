@@ -45,6 +45,10 @@ public struct LarmindonRootView: View {
     @AppStorage(SonioxFLACSampleRate.storageKey)
     private var sonioxFLACSampleRateRaw = SonioxFLACSampleRate.defaultValue.rawValue
 
+    /// Cached so `body` never queries the Keychain, which is a call to another process.
+    /// Refreshed on appear, when the app returns to the foreground, and when a key changes.
+    @State private var hasSonioxCredential = false
+
     public init(session: CaptionSession) {
         ThemePreference.migrateLegacySettings()
         self.session = session
@@ -75,6 +79,7 @@ public struct LarmindonRootView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
+            refreshCredentialState()
             if session.canStartIfIdle {
                 session.setVoiceProcessingPreference(voiceProcessingEnabled)
                 session.requestMode(transcriptionMode)
@@ -90,7 +95,8 @@ public struct LarmindonRootView: View {
             pendingCaptionLaunch = true
             consumeCaptionLaunch()
         }
-        .onChange(of: scenePhase) { _, _ in
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active { refreshCredentialState() }
             consumeCaptionLaunch()
         }
         #endif
@@ -100,6 +106,13 @@ public struct LarmindonRootView: View {
         .onChange(of: transcriptionModeRaw) {
             session.requestMode(transcriptionMode)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .providerCredentialsDidChange)) { _ in
+            refreshCredentialState()
+        }
+    }
+
+    private func refreshCredentialState() {
+        hasSonioxCredential = KeychainProviderCredentialStore().hasCredential(for: .soniox)
     }
 
     @ToolbarContentBuilder
@@ -213,33 +226,14 @@ public struct LarmindonRootView: View {
     }
 
     private var captions: some View {
-        // An absent error occupies no space and does not alter the scroll view's safe
-        // area. Keep the caption view at a stable identity when a banner comes and goes.
-        VStack(spacing: 0) {
-            if let error = session.lastError {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(error)
-                        .font(.callout)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button("Open Settings", action: presentSettings)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14)
-                .background(.regularMaterial)
-            }
-
-            CaptionDisplayView(
-                finalizedChunks: session.store.finalizedChunks,
-                volatileCaptions: session.store.volatileCaptions,
-                fontSize: captionFontSize,
-                textColor: activeTheme.palette.text,
-                speakerColors: activeTheme.palette.speakerAccents
-            )
-            .overlay(alignment: .bottom) {
-                ClearUndoToast(session: session, accent: accent)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        CaptionArea(
+            session: session,
+            fontSize: captionFontSize,
+            textColor: activeTheme.palette.text,
+            speakerColors: activeTheme.palette.speakerAccents,
+            accent: accent,
+            openSettings: presentSettings
+        )
     }
 
     #if os(iOS)
@@ -409,9 +403,7 @@ public struct LarmindonRootView: View {
     }
 
     private var isSelectedModeConfigured: Bool {
-        transcriptionMode != .server
-            || KeychainProviderCredentialStore()
-                .hasCredential(for: .soniox)
+        transcriptionMode != .server || hasSonioxCredential
     }
 
     private var vadSensitivity: VADSensitivity {
@@ -549,5 +541,49 @@ private struct TranscriptShareLink: View {
             Label("Share Transcript", systemImage: "square.and.arrow.up")
         }
         .disabled(export.isEmpty)
+    }
+}
+
+/// The error banner and caption list, as a view of their own.
+///
+/// It reads the caption store, so a partial caption, which arrives several times a second
+/// while someone is speaking, invalidates only this view. Read from `LarmindonRootView`
+/// instead, the same update would rebuild the whole screen, toolbar included.
+private struct CaptionArea: View {
+    let session: CaptionSession
+    let fontSize: Double
+    let textColor: Color?
+    let speakerColors: [Color]?
+    let accent: Color
+    let openSettings: () -> Void
+
+    var body: some View {
+        // An absent error occupies no space and does not alter the scroll view's safe
+        // area. Keep the caption view at a stable identity when a banner comes and goes.
+        VStack(spacing: 0) {
+            if let error = session.lastError {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(error)
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Open Settings", action: openSettings)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+                .background(.regularMaterial)
+            }
+
+            CaptionDisplayView(
+                finalizedChunks: session.store.finalizedChunks,
+                volatileCaptions: session.store.volatileCaptions,
+                fontSize: fontSize,
+                textColor: textColor,
+                speakerColors: speakerColors
+            )
+            .overlay(alignment: .bottom) {
+                ClearUndoToast(session: session, accent: accent)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

@@ -53,7 +53,7 @@ private struct TranscriptCommands: Commands {
                 pasteboard.clearContents()
                 pasteboard.setString(session.store.fullTranscript, forType: .string)
             }
-            .disabled(session.store.fullTranscript.isEmpty)
+            .disabled(session.store.isEmpty)
         }
     }
 }
