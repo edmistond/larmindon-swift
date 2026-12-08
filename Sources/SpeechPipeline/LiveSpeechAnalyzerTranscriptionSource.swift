@@ -190,7 +190,10 @@ public final class LiveSpeechAnalyzerTranscriptionSource: SessionAudioTranscript
             await analyzer.cancelAndFinishNow()
         }
 
-        audioConversionTask = Task { [audioFrames, bufferConverter, analyzerInputContinuation] in
+        // Detached: this source is main-actor isolated, and a plain Task would convert every
+        // buffer on the main actor. The converter is used only by this task.
+        audioConversionTask = Task.detached(priority: .userInitiated) {
+            [audioFrames, bufferConverter, analyzerInputContinuation] in
             for await packet in audioFrames {
                 if Task.isCancelled {
                     break
