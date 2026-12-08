@@ -80,6 +80,9 @@ public final class LiveSpeechAnalyzerTranscriptionSource: TranscriptionSource {
 
     public func stop() async {
         failureReporter.stop()
+        // A source is single-use (each start builds a new one), so ending the level stream
+        // lets any consumer's `for await` finish instead of waiting on cancellation.
+        levelContinuation.finish()
         stallCheckTask?.cancel()
         stallCheckTask = nil
 
