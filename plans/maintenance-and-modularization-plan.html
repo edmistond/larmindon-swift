@@ -550,6 +550,16 @@
             <li><strong>VAD that labels before it gates.</strong> Mark speech and non-speech on frames first. Dropping audio is a separate, per-provider decision: probably off for Apple, whose own detector and transcriber need the context, and on for Soniox only where the goal is battery (see the VAD gating notes). Candidates: an energy and noise-floor gate, or a model such as Silero.</li>
             <li><strong>Noise suppression</strong>, only if the above leave noise still costing words. RNNoise first, as the audio filtering plan proposes.</li>
           </ul>
+          <h4>First target: Apple on-device in the car</h4>
+          <p>Decided 8 December 2026. After hearing aids, CarPlay is the most-used input. Soniox captions it well; Apple SpeechAnalyzer struggles. Soniox likely normalizes level heavily on its side (it reliably captions speech leaking from a hearing-aid earmold), which points at level as the first lever. Start with labeled car recordings, voice processing both off and on, and read their format and levels before choosing stages:</p>
+          <ul>
+            <li><strong>Sample rate.</strong> The hands-free route runs at 16 kHz (wideband) or 8 kHz (narrowband). Narrowband loses information that processing cannot restore; if the car is narrowband, that bounds what to expect.</li>
+            <li><strong>Level.</strong> Speech RMS (average loudness) and peaks per recording. If speech sits far below what the iPhone mic delivers, AGC or a fixed gain is the first experiment, and the cheapest.</li>
+            <li><strong>Road noise.</strong> Mostly below about 200 Hz, so a high-pass filter set higher than the 80 Hz room default is worth a replay.</li>
+            <li><strong>Apple's own detector.</strong> The existing VAD sensitivity setting changes how <code>SpeechDetector</code> gates the transcriber in noise. Replay at each setting before writing anything new.</li>
+            <li><strong>Noise suppression last.</strong> The car's own DSP has already suppressed noise; a second suppressor can add artifacts that hurt recognition. Measure it, do not assume it.</li>
+            <li><strong>If processing plateaus,</strong> the remaining gap may be the model. A second on-device recognizer (for example through FluidAudio) is then the lever, and the shared capture path already supports it.</li>
+          </ul>
           <p>Judge every stage by captions and speaker labels, using 04D replays plus field use, never by how the audio sounds. Apple voice processing stays selectable as the baseline to beat: it measurably helped Soniox with Opus in field use.</p>
           <p class="acceptance"><strong>Acceptance (per stage):</strong> bypass is bit-identical; the stage runs off the main actor within the agreed latency budget; replay comparisons against the voice-processing baseline are recorded with their settings.</p>
         </article>
