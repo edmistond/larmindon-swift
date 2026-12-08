@@ -173,7 +173,7 @@
         <p class="lede">A maintenance and modularization plan for Larmindon, preparing the audio pipeline and speech-provider boundaries for what comes next.</p>
         <div class="meta">
           <span><strong>Prepared</strong> <time datetime="2026-09-18">18 September 2026</time></span>
-          <span><strong>Status</strong> 01–02 and G implemented (G5 awaiting device check); 03A implemented</span>
+          <span><strong>Status</strong> 01–02, G, and 03A implemented (G5 awaiting device check); restructured for the processing pipeline</span>
           <span><strong>Audited revision</strong> <code>fe9eeb1</code></span>
           <span><strong>Revised</strong> <time datetime="2026-12-08">8 December 2026</time>, merging the <a href="code-quality-findings.md">December findings</a> (checked at <code>4c06fbe</code>)</span>
           <span><a href="#glossary">Glossary</a></span>
@@ -191,7 +191,8 @@
         <p>Tasks 01A–01C now provide a local check workflow, consistent formatting, and a Swift compiler warning gate; CI and release automation are deferred. The remaining phases are proposals. Task identifiers make individual changes easy to request, review, and roll back. Proposed type names describe responsibilities; they are not a requirement to introduce a framework or a particular dependency.</p>
         <p>Existing behavior is the baseline. Structural changes and intentional behavior fixes should be separate changes, with separate evidence. DSP (digital signal processing) algorithms, Azure integration, and speech-quality claims remain follow-on work.</p>
         <div class="callout">
-          <p><strong>December 2026 revision.</strong> The next feature is no longer Azure: it is experimenting with <strong>FluidAudio</strong>, an open-source Swift package that runs speech models on-device through Core ML. That changes the order, not the shape, of this plan. A FluidAudio adapter takes audio frames from the app the way Soniox does, rather than owning the microphone the way the Apple SpeechAnalyzer source does, so it needs the Phase 03 provider seams but not Phase 04 capture unification: it can ride on the existing <code>AudioCaptureSession</code> path that Soniox already uses.</p>
+          <p><strong>December 2026 revision.</strong> The next feature is an <strong>app-owned audio processing pipeline</strong>: our own VAD, AGC, and noise handling in front of every recognizer, instead of relying on Apple's built-in voice activity detection and voice processing. Two reasons: more levers for better recognition, especially on-device; and on iOS, turning on Apple voice processing stops the app choosing a specific microphone or polar pattern, which is a core feature for loud rooms.</p>
+          <p>Decided 8 December 2026: get there by <strong>unifying capture</strong>. Apple's recognizer moves onto the shared <code>AudioCaptureSession</code> that Soniox already uses, so one processing stage can sit in front of every provider. That pulls the heart of Phase 04 forward and trims Phase 03 to what it needs. Extra recognizers such as <strong>FluidAudio</strong> (an open-source Swift package that runs speech and VAD models on-device through Core ML) become optional plug-ins on the same path, not the goal. See <a href="#starting-point">Where to begin</a> for the order.</p>
           <p>This revision also merges the <a href="code-quality-findings.md">December code-quality findings</a> and their evaluation. Their cheap, verified items become a new cleanup phase, <a href="#phase-g">G</a>, ahead of Phase 03. Items that were real but are better done inside an existing task are folded into 03A, 03B, 04B, and 04C. Items that were rejected are listed under <a href="#left-alone">Deliberately left alone</a> so they are not re-proposed.</p>
         </div>
       </section>
@@ -392,9 +393,9 @@
       </section>
 
       <section class="phase" id="phase-3" aria-labelledby="phase-3-title">
-        <div class="phase-head"><span class="phase-number">Phase 03</span><span class="tag">FluidAudio and Azure preparation</span></div>
+        <div class="phase-head"><span class="phase-number">Phase 03</span><span class="tag">Provider seams</span></div>
         <h2 id="phase-3-title">Complete the provider seams.</h2>
-        <p class="dependency">Prerequisites: keep lifecycle regression checks green; G1–G3 done. Order within the phase: 03A, 03D, 03B, 03C. Prove the boundary with a fake second provider, then add FluidAudio as the first real one. Azure follows on the same seams.</p>
+        <p class="dependency">Prerequisites: keep lifecycle regression checks green; G1–G3 done. Order: 03A (done), 03D, then the trimmed 03B. The rest of 03B and all of 03C wait until a second recognizer is actually being added.</p>
         <div class="callout">
           <p><strong>What FluidAudio changes.</strong> Today <code>TranscriptionMode</code> has two cases: <code>onDevice</code>, which always means Apple SpeechAnalyzer, and <code>server</code>, whose title is literally “Soniox”. <code>ServerProviderID</code> has one case. FluidAudio is on-device <em>and</em> audio-consuming, so “on-device” can no longer imply “Apple”, and “audio-consuming” can no longer imply “server”. Provider identity has to stand on its own, with on-device versus cloud as a property of the provider rather than the other way round. Stored values must still resolve to today's Apple and Soniox choices. Decided 8 December 2026: the top-bar switch becomes a provider switch (see 03A).</p>
         </div>
@@ -428,18 +429,19 @@
           <span class="work-id">03D · Typed session state and notices · Added December 2026</span>
           <h3>Stop comparing strings to decide what the user sees.</h3>
           <p><code>speechAnalyzerState</code> is a <code>String</code> (“Starting …”, “Running …”, “Reconnecting”, “Interrupted”, “Error”) that <code>CaptureControls</code> compares against <code>"Error"</code>. <code>lastError</code> carries real errors, the silent-capture warning, and the reconnect notice, and is cleared by string equality (<code>if lastError == warning { lastError = nil }</code>). Replace the state with an enum and the banner with a small type that records its source, so each notice is cleared by the thing that raised it.</p>
-          <p>Do this before 03B. A FluidAudio provider brings states the current strings have no place for, such as fetching or compiling a model on first use, and adding them as more strings would multiply the stale-banner cases. Keep the visible wording unchanged in this task.</p>
+          <p>Do this before 03B and Phase 04. The processing stage brings states and failures the current strings have no place for (a stage failing to configure, a model loading), and so would any further provider. Adding them as more strings would multiply the stale-banner cases. Keep the visible wording unchanged in this task.</p>
           <p class="acceptance"><strong>Acceptance:</strong> existing interruption and restart tests pass; new tests cover each notice being raised and cleared by its own source, and a reconnect notice not clearing an unrelated error.</p>
           <p class="evidence">Evidence: <a href="../Sources/SpeechPipeline/CaptionSession.swift">CaptionSession.swift</a> (<code>speechAnalyzerState</code>, <code>lastError</code>).</p>
         </article>
         <article class="work" id="task-3b">
-          <span class="work-id">03B · Provider-aware construction</span>
+          <span class="work-id">03B · Provider-aware construction · Trimmed December 2026</span>
           <h3>Replace the Soniox-specific startup branch.</h3>
+          <p><strong>Do now:</strong> only the audio-input capability, so that <code>performStart</code> hands the shared frame stream to any provider whose <code>consumesSessionAudio</code> is true without an <code>as? SonioxTranscriptionSource</code> downcast. 04A needs exactly this to move Apple's recognizer onto shared capture. <strong>Defer</strong> until a second recognizer is being added: the provider factory, the fake second provider, and the FluidAudio notes below. Provider identity, credentials, and diagnostics were already threaded through in 03A.</p>
           <p>Introduce a provider-aware factory and a small audio-input capability such as <code>SessionAudioTranscriptionSource.start(audioFrames:)</code>. Use the capability in <code>CaptionSession</code> instead of a concrete Soniox downcast. Keep background finishing a separate capability, because accepting audio and draining safely are different promises.</p>
           <p>Thread provider identity through selection, credential lookup, source construction, active state, and diagnostics. The existing provider picker persists a value, but those production paths still hardcode Soniox. Preserve the current default and visible Soniox behavior while completing the wiring.</p>
           <p>Keep wire protocols inside adapters. Soniox retains its token decoder, sentence accumulator, configuration, and finish handshake. Azure can choose an SDK or transport independently and keep region/endpoint configuration separate from secrets. Do not generalize the Soniox wire model into a universal network protocol.</p>
           <p>Today the capture path is chosen by <code>mode == .server</code> plus an <code>as? SonioxTranscriptionSource</code> downcast. The new capability should decide that instead: any audio-consuming provider gets the shared <code>AudioCaptureSession</code> frame stream, whether it is on-device or cloud.</p>
-          <h4>The FluidAudio adapter</h4>
+          <h4>If a FluidAudio adapter is added later</h4>
           <ul>
             <li><strong>Off the main actor from the start.</strong> The existing sources inherit the main actor for their conversion and encoding loops (see 04C). Do not copy that pattern: model inference is much heavier than Opus encoding. Run conversion and inference on a dedicated actor or task, and publish only caption events to the main actor.</li>
             <li><strong>Format conversion at the adapter boundary.</strong> Convert to whatever the model expects inside the adapter, as Soniox does. Do not change what <code>AudioCaptureSession</code> produces.</li>
@@ -451,7 +453,7 @@
           <p class="evidence">Evidence: <a href="../Sources/SpeechPipeline/CaptionSession.swift">CaptionSession.swift</a>, lines 275–304 and 571–603; <a href="../Sources/UI/PreferencesView.swift">PreferencesView.swift</a>, lines 102–107; <a href="../Sources/SpeechPipeline/TranscriptionSource.swift">current source contract</a>.</p>
         </article>
         <article class="work" id="task-3c">
-          <span class="work-id">03C · Shared provider contract tests</span>
+          <span class="work-id">03C · Shared provider contract tests · Deferred until a second recognizer</span>
           <h3>Specify the behavior every adapter must provide.</h3>
           <p>Build reusable scenarios for successful start, missing configuration, partial replacement, final append, empty updates, optional speaker information, terminal failure, cancellation, and bounded finishing. Define whether an adapter is single-use; do not accidentally promise restartability for a source whose streams have finished.</p>
           <p>Use normalized events at the app boundary while retaining provider-specific fixtures and rich timing/token information inside the adapter or a separate evaluation event stream. Keep the UI contract small; future evaluation should not have to reconstruct provider timing from rendered strings.</p>
@@ -460,26 +462,29 @@
       </section>
 
       <section class="phase" id="phase-4" aria-labelledby="phase-4-title">
-        <div class="phase-head"><span class="phase-number">Phase 04</span><span class="tag">Highest hardware sensitivity</span></div>
-        <h2 id="phase-4-title">Unify capture before adding DSP.</h2>
-        <p class="dependency">Prerequisites: 02A capture lifecycle tests and 03B provider audio-input seam. Keep each ownership change separate from processing changes.</p>
+        <div class="phase-head"><span class="phase-number">Phase 04</span><span class="tag">Current focus · highest hardware sensitivity</span></div>
+        <h2 id="phase-4-title">One capture path, one processing stage.</h2>
+        <p class="dependency">Prerequisites: 02A capture lifecycle tests, 03D, and the trimmed 03B. Keep each ownership change separate from processing changes. Order: 04A, 04C, 04D, then 04E experiments; 04B's metadata can land alongside 04C or 04D when a stage first needs it.</p>
+        <p><a href="audio-filtering.html">The audio filtering plan</a> proposed inserting a stage separately in each existing capture path. Unified capture replaces that part of it. Its design details still apply: keep the level meter on unprocessed audio, carry filter state across buffers and reset it on Start and format change, recompute timestamps after re-chunking, never process on the audio callback or the main actor, make every stage bypassable and logged, and record before the stage.</p>
         <figure class="flow" aria-label="Proposed audio data flow">
           <ol>
             <li><span class="step">1</span><div><strong>Route policy and one capture owner</strong><small>AVAudioEngine or the macOS direct Core Audio driver; requested and active state remain distinct.</small></div></li>
             <li><span class="step">2</span><div><strong>Owned, timed audio frames</strong><small>Stable buffer ownership, sequence/sample position, format identity, and discontinuities.</small></div></li>
-            <li><span class="step">3</span><div><strong>Optional processing chain</strong><small>Initially bypass; bounded handoff to an explicitly isolated processing worker.</small></div></li>
-            <li><span class="step">4</span><div><strong>Selected provider adapter</strong><small>Apple, Soniox, or future Azure; provider-specific conversion happens at the adapter boundary.</small></div></li>
+            <li><span class="step">3</span><div><strong>Processing stage</strong><small>Bypass first, then high-pass, AGC, VAD labels, noise suppression; off the main actor; per-provider settings; Apple voice processing stays available as the baseline.</small></div></li>
+            <li><span class="step">4</span><div><strong>Selected provider adapter</strong><small>Apple SpeechAnalyzer, Soniox, or a later FluidAudio; provider-specific conversion happens at the adapter boundary.</small></div></li>
             <li><span class="step">5</span><div><strong>Normalized caption events → store → UI</strong><small>Keep transcript semantics stable; preserve richer events separately when evaluation needs them.</small></div></li>
           </ol>
-          <figcaption>Only the selected provider consumes the live stream. Future recording uses explicit fan-out; multiple readers of one AsyncStream are not a broadcast mechanism.</figcaption>
+          <figcaption>Only the selected provider consumes the live stream. Recording (04D) taps before step 3 with explicit fan-out; multiple readers of one AsyncStream are not a broadcast mechanism.</figcaption>
         </figure>
         <article class="work" id="task-4a">
-          <span class="work-id">04A · Shared capture drivers</span>
-          <h3>Extract duplication without moving every responsibility at once.</h3>
-          <p>Extract the engine driver, direct macOS capture driver, buffer-copy helpers, and capture telemetry from their duplicated locations. Let both existing paths use adapters over those helpers before transferring all capture ownership to the session.</p>
-          <p>Preserve device selection, channel handling, format negotiation, requested buffer size, voice-processing fallback, and the existing rule that engine configuration and start remain adjacent with no intervening <code>await</code>. Do not normalize both pipelines to 16 kHz mono just because Soniox currently needs that format.</p>
-          <p>Once parity is established, make both providers consume the session-owned frame stream. Keep Apple speech-activity meter semantics and Soniox provider-activity semantics separate from capture itself.</p>
-          <p class="acceptance"><strong>Acceptance:</strong> both paths use the shared drivers; failure/cancellation tests pass; provider inputs and level behavior match the previous path; physical device and route checks pass before removing the old ownership path.</p>
+          <span class="work-id">04A · Apple's recognizer onto shared capture · Revised December 2026</span>
+          <h3>One capture owner, by moving rather than extracting.</h3>
+          <p>Make <code>LiveSpeechAnalyzerTranscriptionSource</code> an audio-consuming provider: it takes frames from <code>AudioCaptureSession</code> through the 03B capability and feeds them to <code>SpeechAnalyzer</code> through its existing conversion, instead of opening the microphone itself. <code>AudioCaptureSession</code> already implements the macOS capture rules in <code>CLAUDE.md</code> (engine only for the default input, direct Core Audio IOProc for every other device, <code>nil</code>-format taps, no restart on unrelated device-list changes) through its shared direct-capture path, and already handles voice processing.</p>
+          <p>Once Apple runs on shared capture, delete its private capture: the engine tap, <code>AudioTapSink</code>, and <code>MacOSDirectAudioDeviceCapture</code>. That removes the duplication the December findings counted (about 350 lines) by deletion instead of extracting shared drivers from two copies.</p>
+          <p>Preserve device selection, channel handling, format negotiation, requested buffer size, voice-processing fallback, and the rule that engine configuration and start stay adjacent with no intervening <code>await</code>. Do not normalize to 16 kHz mono at capture; each provider converts at its own boundary.</p>
+          <p><strong>Meters.</strong> The Apple meter means speech activity (from transcriber results); the Soniox meter means provider activity. Keep that difference, but move it out of capture: the capture session reports input level, and each provider reports its own activity. G4's throttling must carry over.</p>
+          <p><strong>Apple's own VAD is unaffected and cannot become a pipeline stage.</strong> <code>SpeechDetector</code> is a module of <code>SpeechAnalyzer</code> and keeps gating Apple's transcriber internally on whatever audio it receives. It cannot run alone (it crashes with a <code>fatalError</code>) and reports no usable results when paired (see <a href="vad-gating-plan.md">the VAD gating notes</a>), so a VAD that serves every provider has to be ours.</p>
+          <p class="acceptance"><strong>Acceptance:</strong> Apple and Soniox both start through the shared capture path; failure, cancellation, interruption, and restart tests pass; the Apple source no longer opens a microphone; meters behave as before on both providers. On hardware: built-in mic, an external USB input, Bluetooth, and a macOS non-default device, each with voice processing on and off on iOS, plus interruption recovery and the widget launch, before the old path is deleted.</p>
         </article>
         <article class="work" id="task-4b">
           <span class="work-id">04B · Frame ownership and provenance</span>
@@ -495,11 +500,31 @@
           <h3>Prove the new path before changing the signal.</h3>
           <p>Introduce a serial processing worker outside the main actor with an explicit bounded handoff. The existing sources create main-actor-inherited tasks that perform synchronous conversion; avoid placing denoising or beamforming inside those loops or inside the real-time capture callback.</p>
           <p>Move the Soniox encode loop and the on-device conversion loop off the main actor here, not as a standalone change: doing it alone reshuffles the reconnect state (<code>client</code>, <code>reconnectTask</code>, <code>timeline</code>) for a hitch nobody has reported. Opus on a 20 ms frame is typically well under a millisecond; read the encode-duration figures already in a real diagnostics bundle before claiming a win.</p>
-          <p>Start with an identity processor. Resolve an immutable processing profile at session start that records requested and active Apple voice processing, ordered custom stages, and configuration identity. Keep Apple voice processing selectable and preserve the current default.</p>
+          <p>The stage sits in <code>CaptionSession</code> between <code>capture.frames</code> and the provider, the single insertion point 04A creates. Start with an identity processor. Resolve an immutable processing profile at session start that records requested and active Apple voice processing, ordered custom stages, and configuration identity. Keep Apple voice processing selectable and preserve the current default.</p>
           <p>Do not add VAD gating, new resampling, denoising, or altered stop-time finalization in this change. A recording/evaluation drain path may eventually need different completion semantics from the responsive UI Stop path; specify that separately.</p>
           <p class="acceptance"><strong>Acceptance:</strong> bypass preserves sample values, order, frame accounting, and conversion inputs; measured latency and drops remain within an agreed baseline; UI work does not execute custom processing; Stop cancels or drains workers according to the documented lifecycle.</p>
         </article>
-        <div class="callout warm"><p><strong>Exit condition for this phase:</strong> one capture path, explicit ownership and timing, and a verified bypass worker. Improved recognition in noise is a later experimental outcome, not an acceptance claim for this refactor.</p></div>
+        <article class="work" id="task-4d">
+          <span class="work-id">04D · Record and replay · Added December 2026</span>
+          <h3>Compare pipelines on the same audio.</h3>
+          <p>Without this, every comparison of two pipeline settings relies on memory of two different live sessions. Add an opt-in recorder that saves raw captured audio before the processing stage, labeled with the route, input, microphone mode, voice-processing state, and capture format. Add a replay source that feeds a recording through <code>AudioCaptureSession</code>'s frame contract at real-time pace, so the same noisy recording can run through every stage variant and every provider.</p>
+          <p>Recording is a bounded fan-out that never blocks the capture callback and accounts for its own drops (04B). It is off by default, stored locally, and never included in diagnostics bundles without an explicit choice, because it is a recording of other people's speech. The <a href="eval-plan.md">evaluation plan</a> and <code>includesRawAudio</code> manifest field anticipate this.</p>
+          <p class="acceptance"><strong>Acceptance:</strong> a recording replayed through the bypass stage reproduces the provider input sample for sample; replay works for each provider; recording loss is reported; nothing is recorded unless switched on.</p>
+        </article>
+        <article class="work" id="task-4e">
+          <span class="work-id">04E · First processing experiments · Added December 2026</span>
+          <h3>Add levers one at a time and measure each.</h3>
+          <p>In rough order, each bypassable, logged in <code>capture_started</code>, and set per provider at Start:</p>
+          <ul>
+            <li><strong>High-pass filter</strong> (about 80 Hz), as specified in the audio filtering plan.</li>
+            <li><strong>AGC</strong>, as a replacement for the gain control voice processing provides, so voice processing can stay off and microphone and polar-pattern selection keep working.</li>
+            <li><strong>VAD that labels before it gates.</strong> Mark speech and non-speech on frames first. Dropping audio is a separate, per-provider decision: probably off for Apple, whose own detector and transcriber need the context, and on for Soniox only where the goal is battery (see the VAD gating notes). Candidates: an energy and noise-floor gate, or a model such as Silero.</li>
+            <li><strong>Noise suppression</strong>, only if the above leave noise still costing words. RNNoise first, as the audio filtering plan proposes.</li>
+          </ul>
+          <p>Judge every stage by captions and speaker labels, using 04D replays plus field use, never by how the audio sounds. Apple voice processing stays selectable as the baseline to beat: it measurably helped Soniox with Opus in field use.</p>
+          <p class="acceptance"><strong>Acceptance (per stage):</strong> bypass is bit-identical; the stage runs off the main actor within the agreed latency budget; replay comparisons against the voice-processing baseline are recorded with their settings.</p>
+        </article>
+        <div class="callout warm"><p><strong>Exit condition for this phase:</strong> one capture path, a verified bypass stage in front of every provider, and record/replay. Improved recognition in noise is what 04E experiments measure, not an acceptance claim for the refactor.</p></div>
       </section>
 
       <section class="phase" id="phase-5" aria-labelledby="phase-5-title">
@@ -549,7 +574,7 @@
         <p class="eyebrow">Where to begin</p>
         <h2 id="starting-title">The first useful milestone.</h2>
         <div class="callout">
-          <p><strong>Phases 01 and 02 are implemented:</strong> deterministic local quality checks, partial-start cleanup, explicit failure and overflow contracts, checked SQLite reads, and controlled lifecycle/transport tests. Physical microphone, interruption, and live-provider validation remain device checks. The next milestone is Phase G, then the Phase 03 seams for FluidAudio. DSP and unified capture remain Phase 04 work.</p>
+          <p><strong>Phases 01 and 02 are implemented:</strong> deterministic local quality checks, partial-start cleanup, explicit failure and overflow contracts, checked SQLite reads, and controlled lifecycle/transport tests. Physical microphone, interruption, and live-provider validation remain device checks. Phase G and 03A are done. The current direction is the app-owned processing pipeline: 03D, the trimmed 03B, then Phase 04 in the order below.</p>
         </div>
         <div class="table-wrap">
           <table>
@@ -561,18 +586,21 @@
               <tr><td>3 ✓</td><td><a href="#task-g3">G3</a> file moves · <strong>done</strong></td><td>Very low</td><td><code>./scripts/check.sh</code>; one checkpoint per file</td></tr>
               <tr><td>4 ✓</td><td><a href="#task-3a">03A</a> typed settings; mode enum becomes the provider list · <strong>done</strong></td><td>Medium</td><td>Preference and restart tests; stored values resolve identically</td></tr>
               <tr><td>5</td><td><a href="#task-3d">03D</a> typed state and notices</td><td>Medium</td><td>Interruption/restart tests plus new notice-clearing tests</td></tr>
-              <tr><td>6</td><td><a href="#task-3b">03B</a> audio-input capability, fake second provider</td><td>Medium</td><td>Lifecycle tests through the fake provider</td></tr>
-              <tr><td>7</td><td>FluidAudio adapter on the 03B seam, with <a href="#task-3c">03C</a> contract tests</td><td>Medium, needs hardware</td><td>Contract tests; on-device sessions on the phone and Mac</td></tr>
+              <tr><td>6</td><td><a href="#task-3b">03B</a>, trimmed: audio-input capability, no Soniox downcast</td><td>Low</td><td>Existing Soniox lifecycle tests unchanged</td></tr>
+              <tr><td>7</td><td><a href="#task-4a">04A</a> Apple's recognizer onto shared capture, then delete its private capture</td><td>High, needs hardware</td><td>Lifecycle tests; the device matrix in 04A</td></tr>
+              <tr><td>8</td><td><a href="#task-4c">04C</a> bypass stage off the main actor (with <a href="#task-4b">04B</a> metadata as needed)</td><td>Medium</td><td>Bit-identical bypass tests; latency and drop counts in diagnostics</td></tr>
+              <tr><td>9</td><td><a href="#task-4d">04D</a> record and replay</td><td>Medium</td><td>Replay through bypass reproduces provider input</td></tr>
+              <tr><td>10</td><td><a href="#task-4e">04E</a> high-pass, AGC, VAD labels, then noise suppression</td><td>Experimental</td><td>Replays and field use against the voice-processing baseline</td></tr>
               <tr><td>Any time</td><td><a href="#task-g4">G4</a> level throttle and <a href="#task-g5">G5</a> finalized-list isolation · <strong>done</strong> (G5 awaiting device check)</td><td>Low / medium</td><td>Phone pass each; independent of the provider work</td></tr>
-              <tr><td>Later</td><td>04A–04C, including encoding off the main actor; 05A–05B</td><td>High, hardware-sensitive</td><td>As those tasks specify</td></tr>
+              <tr><td>When needed</td><td>Rest of 03B, 03C, and a FluidAudio or other recognizer adapter; 05A–05B</td><td>Medium</td><td>As those tasks specify</td></tr>
             </tbody>
           </table>
         </div>
-        <p>G4 and G5 can slot in whenever there is a phone session to spare; nothing in Phase 03 depends on them. If priorities change, choose the next boundary according to the upcoming feature:</p>
+        <p>If priorities change, choose the next boundary according to the upcoming feature:</p>
         <ul>
-          <li><strong>FluidAudio comes first (current):</strong> G1–G3, then 03A, 03D, 03B. The proving step is the fake second provider; FluidAudio is the first real provider through the seam. It does not need Phase 04.</li>
+          <li><strong>Audio processing comes first (current):</strong> the table above. The proving steps are Apple and Soniox both running on one capture path, then unchanged output through the bypass stage.</li>
+          <li><strong>A second recognizer comes first:</strong> the rest of 03B with a fake second provider, then 03C, then the adapter. FluidAudio or any other audio-consuming recognizer rides on the shared capture path.</li>
           <li><strong>Azure comes first:</strong> complete 03A–03C. The proving step is a second fake provider passing through the existing session, before any real service integration.</li>
-          <li><strong>Audio processing comes first:</strong> complete the provider audio-input seam, then 04A–04C. The proving step is unchanged output through a single capture path and bypass worker.</li>
           <li><strong>General maintenance continues:</strong> take selected 05A tasks as separate changes. Defer production target splitting until dependency direction is clear.</li>
         </ul>
         <p>No new runtime dependency is required merely to begin this plan. The initial maintenance work can use the existing Swift/Xcode toolchain and a pinned development-only linter. Algorithm, SDK, and more extensive tooling dependencies should be evaluated with the feature that needs them.</p>
@@ -604,6 +632,10 @@
               <tr><td>ASR</td><td>Automatic speech recognition: turning audio into text.</td></tr>
               <tr><td>Core ML</td><td>Apple's framework for running machine-learning models on the device, using the Neural Engine, GPU, or CPU.</td></tr>
               <tr><td>FluidAudio</td><td>Open-source Swift package that runs speech models (recognition, voice activity detection, diarization) on-device through Core ML.</td></tr>
+              <tr><td>AGC</td><td>Automatic gain control: raising or lowering the input level so speech arrives at a steady loudness.</td></tr>
+              <tr><td>Voice processing</td><td>Apple's built-in echo cancellation, noise suppression, and gain control. On iOS, turning it on overrides the app's choice of microphone and polar pattern.</td></tr>
+              <tr><td>Polar pattern</td><td>Which directions a microphone picks up from, such as omnidirectional, cardioid (front), or subcardioid.</td></tr>
+              <tr><td>High-pass filter</td><td>Removes sound below a cutoff frequency, such as rumble and handling noise below the lowest voice pitches.</td></tr>
               <tr><td>Diarization</td><td>Working out who spoke when, so captions can be split by speaker.</td></tr>
               <tr><td>DSP</td><td>Digital signal processing: changing the audio itself, such as denoising or beamforming, before recognition.</td></tr>
               <tr><td>VAD</td><td>Voice activity detection: deciding whether a stretch of audio contains speech.</td></tr>

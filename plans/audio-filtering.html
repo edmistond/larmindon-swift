@@ -106,7 +106,7 @@
         <li><a href="#open">Open decisions</a></li>
       </ol>
     </nav>
-    <p class="rail-note">Proposal, not started. Written 2026-10-24.</p>
+    <p class="rail-note">Proposal, written 2026-10-24. Placement superseded by the maintenance plan's Phase 04 on 2026-12-08.</p>
   </aside>
 
   <main>
@@ -117,9 +117,12 @@
         paths, that starts with a high-pass filter. An ML noise suppressor is an optional second step,
         added only if real use shows the high-pass isn't enough.</p>
       <div class="meta">
-        <span><strong>Status</strong> proposal</span>
+        <span><strong>Status</strong> partly superseded, 8 December 2026</span>
         <span><strong>Scope</strong> iOS and macOS, both backends</span>
         <span><strong>Related</strong> <a href="eval-plan.md">eval-plan.md</a>, <a href="vad-gating-plan.md">vad-gating-plan.md</a></span>
+      </div>
+      <div class="callout warm">
+        <p><strong>Partly superseded (8 December 2026).</strong> The <a href="maintenance-and-modularization-plan.html#phase-4">maintenance plan's Phase 04</a> now unifies capture: Apple's recognizer moves onto the shared <code>AudioCaptureSession</code>, so the stage has one insertion point in front of every provider instead of the two described under <a href="#placement">Where the stage goes</a>. The goal has also widened from filtering to an app-owned pipeline (AGC and VAD as well). The design details, work items for the high-pass and the optional suppressor, and non-goals here still apply, and Phase 04 refers back to them.</p>
       </div>
     </header>
 
