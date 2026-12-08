@@ -45,9 +45,10 @@ public struct LarmindonRootView: View {
     @AppStorage(SonioxFLACSampleRate.storageKey)
     private var sonioxFLACSampleRateRaw = SonioxFLACSampleRate.defaultValue.rawValue
 
-    /// Cached so `body` never queries the Keychain, which is a call to another process.
-    /// Refreshed on appear, when the app returns to the foreground, and when a key changes.
-    @State private var hasSonioxCredential = false
+    /// Providers whose API key is stored. Cached so `body` never queries the Keychain,
+    /// which is a call to another process. Refreshed on appear, when the app returns to the
+    /// foreground, and when a key changes.
+    @State private var providersWithCredentials: Set<TranscriptionMode> = []
 
     public init(session: CaptionSession) {
         ThemePreference.migrateLegacySettings()
@@ -112,7 +113,10 @@ public struct LarmindonRootView: View {
     }
 
     private func refreshCredentialState() {
-        hasSonioxCredential = KeychainProviderCredentialStore().hasCredential(for: .soniox)
+        let store = KeychainProviderCredentialStore()
+        providersWithCredentials = Set(
+            TranscriptionMode.allCases.filter { $0.requiresCredential && store.hasCredential(for: $0) }
+        )
     }
 
     @ToolbarContentBuilder
@@ -403,7 +407,7 @@ public struct LarmindonRootView: View {
     }
 
     private var isSelectedModeConfigured: Bool {
-        !transcriptionMode.requiresCredential || hasSonioxCredential
+        !transcriptionMode.requiresCredential || providersWithCredentials.contains(transcriptionMode)
     }
 
     private var vadSensitivity: VADSensitivity {

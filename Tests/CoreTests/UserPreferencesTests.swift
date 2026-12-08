@@ -11,6 +11,9 @@ final class UserPreferencesTests: XCTestCase {
         XCTAssertEqual(TranscriptionMode.soniox.rawValue, "server")
         XCTAssertEqual(TranscriptionMode.appleSpeech.diagnosticProviderID, "apple")
         XCTAssertEqual(TranscriptionMode.soniox.diagnosticProviderID, "soniox")
+        // The Keychain account a saved Soniox key lives under.
+        XCTAssertEqual(TranscriptionMode.soniox.credentialAccount, "soniox")
+        XCTAssertNil(TranscriptionMode.appleSpeech.credentialAccount)
     }
 
     func testEveryThemeHasSixSpeakerAccents() {

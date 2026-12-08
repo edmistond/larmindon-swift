@@ -360,31 +360,29 @@ public enum TranscriptionMode: String, CaseIterable, Identifiable, Codable, Send
         }
     }
 
-    /// Needs an API key in the Keychain before it can start.
-    public var requiresCredential: Bool {
+    /// The Keychain account holding this provider's API key, or nil if it needs none. The
+    /// account names are stored identifiers: changing one strands a saved key.
+    public var credentialAccount: String? {
         switch self {
-        case .appleSpeech: return false
-        case .soniox: return true
+        case .appleSpeech: return nil
+        case .soniox: return "soniox"
         }
     }
-}
 
-public enum ServerProviderID: String, CaseIterable, Identifiable, Codable, Sendable {
-    case soniox
+    /// Needs an API key in the Keychain before it can start.
+    public var requiresCredential: Bool { credentialAccount != nil }
 
-    public var id: String { rawValue }
-
-    public var title: String {
+    /// Who provides the recognition, for diagnostic displays.
+    public var providerName: String {
         switch self {
-        case .soniox:
-            return "Soniox"
+        case .appleSpeech: return "Apple"
+        case .soniox: return "Soniox"
         }
     }
 }
 
 public enum TranscriptionPreference {
     public static let modeStorageKey = "transcriptionMode"
-    public static let activeServerProviderStorageKey = "activeServerProvider"
 }
 
 public enum VADSensitivity: String, CaseIterable, Identifiable {

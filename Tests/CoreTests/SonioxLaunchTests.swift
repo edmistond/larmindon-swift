@@ -4,10 +4,10 @@ import XCTest
 @MainActor
 final class SonioxLaunchTests: XCTestCase {
     private struct StubCredentials: ProviderCredentialStore {
-        func hasCredential(for provider: ServerProviderID) -> Bool { true }
-        func credential(for provider: ServerProviderID) throws -> String? { "test-key" }
-        func saveCredential(_ credential: String, for provider: ServerProviderID) throws {}
-        func removeCredential(for provider: ServerProviderID) throws {}
+        func hasCredential(for provider: TranscriptionMode) -> Bool { true }
+        func credential(for provider: TranscriptionMode) throws -> String? { "test-key" }
+        func saveCredential(_ credential: String, for provider: TranscriptionMode) throws {}
+        func removeCredential(for provider: TranscriptionMode) throws {}
     }
 
     /// Regression for 2026-09-29: Release builds crashed the instant a Soniox session

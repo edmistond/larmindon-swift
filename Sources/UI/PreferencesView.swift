@@ -22,8 +22,6 @@ public struct PreferencesView: View {
     private var sonioxOpusBitRateRaw = SonioxOpusBitRate.defaultValue.rawValue
     @AppStorage(SonioxFLACSampleRate.storageKey)
     private var sonioxFLACSampleRateRaw = SonioxFLACSampleRate.defaultValue.rawValue
-    @AppStorage(TranscriptionPreference.activeServerProviderStorageKey)
-    private var activeServerProviderRaw = ServerProviderID.soniox.rawValue
 
     @State private var sonioxAPIKey = ""
     @State private var hasSonioxCredential = false
@@ -110,13 +108,7 @@ public struct PreferencesView: View {
                 .foregroundStyle(.secondary)
             }
 
-            Section("Server Transcription") {
-                Picker("Provider", selection: $activeServerProviderRaw) {
-                    ForEach(ServerProviderID.allCases) { provider in
-                        Text(provider.title).tag(provider.rawValue)
-                    }
-                }
-
+            Section("Soniox") {
                 Picker("Audio upload", selection: $sonioxAudioEncodingRaw) {
                     ForEach(SonioxAudioEncoding.allCases) { encoding in
                         Text(encoding.title).tag(encoding.rawValue)

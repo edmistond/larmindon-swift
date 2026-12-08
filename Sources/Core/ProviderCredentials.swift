@@ -2,10 +2,10 @@ import Foundation
 import Security
 
 public protocol ProviderCredentialStore: Sendable {
-    func hasCredential(for provider: ServerProviderID) -> Bool
-    func credential(for provider: ServerProviderID) throws -> String?
-    func saveCredential(_ credential: String, for provider: ServerProviderID) throws
-    func removeCredential(for provider: ServerProviderID) throws
+    func hasCredential(for provider: TranscriptionMode) -> Bool
+    func credential(for provider: TranscriptionMode) throws -> String?
+    func saveCredential(_ credential: String, for provider: TranscriptionMode) throws
+    func removeCredential(for provider: TranscriptionMode) throws
 }
 
 extension Notification.Name {
@@ -21,12 +21,12 @@ public struct KeychainProviderCredentialStore: ProviderCredentialStore {
 
     public init() {}
 
-    public func hasCredential(for provider: ServerProviderID) -> Bool {
+    public func hasCredential(for provider: TranscriptionMode) -> Bool {
         (try? credential(for: provider))?.isEmpty == false
     }
 
-    public func credential(for provider: ServerProviderID) throws -> String? {
-        var query = baseQuery(for: provider)
+    public func credential(for provider: TranscriptionMode) throws -> String? {
+        guard var query = baseQuery(for: provider) else { return nil }
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
 
@@ -46,14 +46,16 @@ public struct KeychainProviderCredentialStore: ProviderCredentialStore {
 
     public func saveCredential(
         _ credential: String,
-        for provider: ServerProviderID
+        for provider: TranscriptionMode
     ) throws {
         let cleaned = credential.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else {
             throw ProviderCredentialError.emptyCredential
         }
         let data = Data(cleaned.utf8)
-        let query = baseQuery(for: provider)
+        guard let query = baseQuery(for: provider) else {
+            throw ProviderCredentialError.notRequired
+        }
         let updateStatus = SecItemUpdate(
             query as CFDictionary,
             [kSecValueData as String: data] as CFDictionary
@@ -77,15 +79,16 @@ public struct KeychainProviderCredentialStore: ProviderCredentialStore {
         postChange(for: provider)
     }
 
-    public func removeCredential(for provider: ServerProviderID) throws {
-        let status = SecItemDelete(baseQuery(for: provider) as CFDictionary)
+    public func removeCredential(for provider: TranscriptionMode) throws {
+        guard let query = baseQuery(for: provider) else { return }
+        let status = SecItemDelete(query as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw ProviderCredentialError.keychain(status)
         }
         postChange(for: provider)
     }
 
-    private func postChange(for provider: ServerProviderID) {
+    private func postChange(for provider: TranscriptionMode) {
         NotificationCenter.default.post(
             name: .providerCredentialsDidChange,
             object: nil,
@@ -93,23 +96,28 @@ public struct KeychainProviderCredentialStore: ProviderCredentialStore {
         )
     }
 
-    private func baseQuery(for provider: ServerProviderID) -> [String: Any] {
-        [
+    /// Nil for a provider that needs no credential.
+    private func baseQuery(for provider: TranscriptionMode) -> [String: Any]? {
+        guard let account = provider.credentialAccount else { return nil }
+        return [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: provider.rawValue,
+            kSecAttrAccount as String: account,
         ]
     }
 }
 
 public enum ProviderCredentialError: LocalizedError, Equatable {
     case emptyCredential
+    case notRequired
     case keychain(OSStatus)
 
     public var errorDescription: String? {
         switch self {
         case .emptyCredential:
             return "Enter an API key before saving."
+        case .notRequired:
+            return "This provider does not use an API key."
         case .keychain(let status):
             let message = SecCopyErrorMessageString(status, nil) as String?
             return message ?? "Keychain operation failed with status \(status)."

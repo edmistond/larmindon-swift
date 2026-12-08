@@ -13,7 +13,6 @@ public final class CaptionSession {
     public private(set) var selectedSourceKind: TranscriptionSourceKind
     public private(set) var requestedMode: TranscriptionMode
     public private(set) var activeMode: TranscriptionMode?
-    public private(set) var activeServerProvider: ServerProviderID?
     public private(set) var speechAnalyzerState = "Idle"
     public private(set) var lastError: String?
     public private(set) var lastVolatileResult: String = ""
@@ -300,7 +299,6 @@ public final class CaptionSession {
             isReconnecting = false
             speechAnalyzerState = "Starting \(source.name)"
             activeMode = nil
-            activeServerProvider = nil
             captureStatusTracker.start(mode: mode, at: captureStatusClock())
             publishCaptureStatus()
             startCaptureStatusTicker(generation: generation)
@@ -378,7 +376,6 @@ public final class CaptionSession {
                 try await capture.start()
                 activeVoiceProcessingEnabled =
                     capture.activeVoiceProcessingEnabled
-                activeServerProvider = .soniox
             } else {
                 try await source.start()
                 if let source = source as? LiveSpeechAnalyzerTranscriptionSource {
@@ -519,7 +516,6 @@ public final class CaptionSession {
         isReconnecting = false
         reconnectingWarning = nil
         activeMode = nil
-        activeServerProvider = nil
         activeInputDeviceID = nil
         activeAudioBufferFrameCount = nil
         activeVoiceProcessingEnabled = nil

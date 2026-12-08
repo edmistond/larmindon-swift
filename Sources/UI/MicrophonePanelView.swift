@@ -114,12 +114,7 @@ public struct MicrophonePanelView: View {
             row("Source", session.selectedSourceKind.title)
             row("Requested mode", session.requestedMode.title)
             row("Active mode", session.activeMode?.title ?? "None")
-            row(
-                "Active provider",
-                session.activeMode == .appleSpeech
-                    ? "Apple"
-                    : session.activeServerProvider?.title ?? "None"
-            )
+            row("Active provider", session.activeMode?.providerName ?? "None")
             row("Speech", session.speechAnalyzerState)
             row("Last error", session.lastError ?? "None")
         }
