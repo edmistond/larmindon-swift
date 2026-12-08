@@ -101,32 +101,6 @@ enum AudioEngineInputConfigurator {
     }
 }
 
-#if os(macOS)
-func macOSDefaultInputDeviceID() -> AudioDeviceID? {
-    var deviceID = AudioDeviceID(0)
-    var dataSize = UInt32(MemoryLayout<AudioDeviceID>.size)
-    var address = AudioObjectPropertyAddress(
-        mSelector: kAudioHardwarePropertyDefaultInputDevice,
-        mScope: kAudioObjectPropertyScopeGlobal,
-        mElement: kAudioObjectPropertyElementMain
-    )
-    guard
-        AudioObjectGetPropertyData(
-            AudioObjectID(kAudioObjectSystemObject),
-            &address,
-            0,
-            nil,
-            &dataSize,
-            &deviceID
-        ) == noErr, deviceID != 0
-    else {
-        return nil
-    }
-    return deviceID
-}
-
-#endif
-
 /// Rolling capture counters, reported periodically so a diagnostics bundle shows whether
 /// audio kept flowing after `capture_started`.
 final class AudioCaptureTelemetry: @unchecked Sendable {

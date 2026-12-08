@@ -465,6 +465,31 @@ private enum MacAudioRouteConfigurationError: LocalizedError {
     }
 }
 
+/// The system default input device, or nil if there is none. Shared by route management and
+/// capture strategy selection, which must agree on what "default" means.
+func macOSDefaultInputDeviceID() -> AudioDeviceID? {
+    var deviceID = AudioDeviceID(0)
+    var dataSize = UInt32(MemoryLayout<AudioDeviceID>.size)
+    var address = AudioObjectPropertyAddress(
+        mSelector: kAudioHardwarePropertyDefaultInputDevice,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain
+    )
+    guard
+        AudioObjectGetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject),
+            &address,
+            0,
+            nil,
+            &dataSize,
+            &deviceID
+        ) == noErr, deviceID != 0
+    else {
+        return nil
+    }
+    return deviceID
+}
+
 private enum MacAudioDeviceProvider {
     private static let systemObjectID = AudioObjectID(kAudioObjectSystemObject)
 
@@ -501,55 +526,10 @@ private enum MacAudioDeviceProvider {
     }
 
     static func defaultInputDevice() -> AudioRoutePort? {
-        guard let deviceID = defaultInputDeviceID() else {
+        guard let deviceID = macOSDefaultInputDeviceID() else {
             return nil
         }
         return routePort(for: deviceID)
-    }
-
-    private static func inputDevicesWithIDs() -> [(deviceID: AudioObjectID, port: AudioRoutePort)] {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDevices,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var dataSize: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(systemObjectID, &address, 0, nil, &dataSize) == noErr else {
-            return []
-        }
-
-        let deviceCount = Int(dataSize) / MemoryLayout<AudioObjectID>.size
-        guard deviceCount > 0 else {
-            return []
-        }
-
-        var deviceIDs = [AudioObjectID](repeating: 0, count: deviceCount)
-        guard AudioObjectGetPropertyData(systemObjectID, &address, 0, nil, &dataSize, &deviceIDs) == noErr else {
-            return []
-        }
-
-        return
-            deviceIDs
-            .filter(isInputDevice)
-            .compactMap { deviceID in
-                routePort(for: deviceID).map { (deviceID, $0) }
-            }
-    }
-
-    private static func defaultInputDeviceID() -> AudioObjectID? {
-        var deviceID = AudioObjectID(0)
-        var dataSize = UInt32(MemoryLayout<AudioObjectID>.size)
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDefaultInputDevice,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        guard AudioObjectGetPropertyData(systemObjectID, &address, 0, nil, &dataSize, &deviceID) == noErr,
-            deviceID != 0
-        else {
-            return nil
-        }
-        return deviceID
     }
 
     private static func isInputDevice(_ deviceID: AudioObjectID) -> Bool {
