@@ -67,6 +67,17 @@ final class SessionSettingsTests: XCTestCase {
         XCTAssertFalse(SessionSettings.load(from: defaults).recording.enabled)
     }
 
+    /// Noise reduction is off unless chosen, and reads its key under its stored raw value.
+    func testNoiseReductionIsOffByDefaultAndReadsItsKey() {
+        XCTAssertEqual(SessionSettings.load(from: defaults).processing.noiseReduction, .off)
+
+        defaults.set("localvqe", forKey: "noiseReductionMode")
+        XCTAssertEqual(SessionSettings.load(from: defaults).processing.noiseReduction, .localVQE)
+
+        defaults.set("rnnoise", forKey: "noiseReductionMode")
+        XCTAssertEqual(SessionSettings.load(from: defaults).processing.noiseReduction, .off)
+    }
+
     func testMalformedValuesFallBackToDefaults() {
         defaults.set("cloud", forKey: "transcriptionMode")
         defaults.set("lots", forKey: "audioCaptureBufferFrameCount")

@@ -1035,6 +1035,11 @@ public final class CaptionSession {
                 "\(mode.providerName) can’t take audio from the app’s capture."
             )
         }
+        let noiseReduction = await loadNoiseReduction()
+        guard generation == transitionGeneration, !Task.isCancelled else {
+            await audioSource.stop()
+            return false
+        }
         let capture =
             replayCapture(mode: mode, generation: generation)
             ?? captureFactory?(mode)
@@ -1058,7 +1063,13 @@ public final class CaptionSession {
             inputKind: activeReplay?.inputKind ?? routeManager.currentRouteInputs.first?.kind ?? "unknown",
             source: activeReplay == nil ? "live" : "replay",
             tapsInput: recorder != nil,
-            diagnostics: diagnostics
+            diagnostics: diagnostics,
+            makeProcessors: {
+                guard let noiseReduction, let processor = try? LocalVQEProcessor(model: noiseReduction) else {
+                    return []
+                }
+                return [processor]
+            }
         )
         if let replay = activeReplay {
             beginReplayRun(replay, mode: mode, processing: processing.profile)
@@ -1087,6 +1098,27 @@ public final class CaptionSession {
             microphone: recordingMicrophoneFields()
         )
         return true
+    }
+
+    /// The noise-reduction model this Start asked for, loaded off the main actor. A model
+    /// that will not load is logged and the session runs without it, which
+    /// `processing_started` then shows as bypass.
+    private func loadNoiseReduction() async -> LocalVQEModel? {
+        switch settings.processing.noiseReduction {
+        case .off:
+            return nil
+        case .localVQE:
+            do {
+                return try await LocalVQEModel.shared()
+            } catch {
+                await diagnostics.record(
+                    category: "audio",
+                    name: "processing_stage_unavailable",
+                    fields: ["stage": LocalVQEProcessor.stageID, "error": error.localizedDescription]
+                )
+                return nil
+            }
+        }
     }
 
     /// Creates this session's recording folder when recording is on. A failure to create it

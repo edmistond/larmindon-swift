@@ -13,6 +13,12 @@ protocol AudioFrameProcessor: AnyObject {
     /// Returns the processed buffer, which may be `buffer` itself modified in place, or nil
     /// to discard it.
     func process(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer?
+    /// Counters added to `processing_stopped`, keyed with the processor's id as prefix.
+    var diagnosticFields: [String: String] { get }
+}
+
+extension AudioFrameProcessor {
+    var diagnosticFields: [String: String] { [:] }
 }
 
 /// What processing a session runs, fixed at Start and recorded in diagnostics so any
@@ -177,6 +183,9 @@ actor AudioProcessingStage {
             statistics.framesIn == 0 ? 0 : Self.microseconds(statistics.totalProcessing) / statistics.framesIn
         )
         fields["max_input_age_ms"] = String(Self.microseconds(statistics.maxInputAge) / 1_000)
+        for processor in processors {
+            fields.merge(processor.diagnosticFields) { current, _ in current }
+        }
         if tapContinuation != nil {
             fields["recording_overflowed"] = String(statistics.tapOverflowed)
             fields["recording_copy_failures"] = String(statistics.tapCopyFailures)

@@ -489,6 +489,30 @@ public enum VoiceProcessingPreference {
     public static let defaultValue = true
 }
 
+/// The app's own noise reduction, run in the processing stage in front of every provider
+/// (plan 04E). Independent of Apple voice processing, so it works with voice processing
+/// off, which is what keeps microphone and polar-pattern selection available. Stored raw
+/// values must never change.
+public enum NoiseReductionMode: String, CaseIterable, Identifiable, Sendable {
+    case off
+    /// LocalVQE v1.3: neural noise suppression and dereverberation. Resamples to 16 kHz mono.
+    case localVQE = "localvqe"
+
+    public static let storageKey = "noiseReductionMode"
+    public static let defaultValue = NoiseReductionMode.off
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .off:
+            return "Off"
+        case .localVQE:
+            return "LocalVQE (experimental)"
+        }
+    }
+}
+
 /// How audio is encoded on the wire to Soniox. Soniox bills by stream duration either way;
 /// the difference is upload volume, which matters on cellular where the stream runs for a
 /// whole drive. PCM stays the default: at 24 kbps Opus measurably hurt accuracy on atypical

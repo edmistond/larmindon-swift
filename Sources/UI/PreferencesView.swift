@@ -16,6 +16,8 @@ public struct PreferencesView: View {
         .defaultValue
     @AppStorage(VoiceProcessingPreference.storageKey)
     private var voiceProcessingEnabled = VoiceProcessingPreference.defaultValue
+    @AppStorage(NoiseReductionMode.storageKey)
+    private var noiseReductionRaw = NoiseReductionMode.defaultValue.rawValue
     @AppStorage(ProfanityFilterPreference.storageKey)
     private var profanityFilterEnabled = ProfanityFilterPreference.defaultValue
     @AppStorage(AudioRecordingPreference.enabledStorageKey)
@@ -108,6 +110,17 @@ public struct PreferencesView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 #endif
+
+                Picker("Noise reduction", selection: $noiseReductionRaw) {
+                    ForEach(NoiseReductionMode.allCases) { mode in
+                        Text(mode.title).tag(mode.rawValue)
+                    }
+                }
+                Text(
+                    "The app’s own noise and reverb reduction, for every provider. Works with voice processing off, so microphone choice stays available. Takes effect the next time capture starts."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
 
                 Toggle("Filter profanity on device", isOn: $profanityFilterEnabled)
                 Text(

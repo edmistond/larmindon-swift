@@ -14,19 +14,22 @@ public struct SessionSettings: Equatable, Sendable {
     public var appleSpeech: AppleSpeechSettings
     public var soniox: SonioxSettings
     public var recording: RecordingSettings
+    public var processing: ProcessingSettings
 
     public init(
         provider: TranscriptionMode = TranscriptionPreference.defaultMode,
         capture: CaptureSettings = CaptureSettings(),
         appleSpeech: AppleSpeechSettings = AppleSpeechSettings(),
         soniox: SonioxSettings = SonioxSettings(),
-        recording: RecordingSettings = RecordingSettings()
+        recording: RecordingSettings = RecordingSettings(),
+        processing: ProcessingSettings = ProcessingSettings()
     ) {
         self.provider = provider
         self.capture = capture
         self.appleSpeech = appleSpeech
         self.soniox = soniox
         self.recording = recording
+        self.processing = processing
     }
 
     /// Reads the stored preferences. A missing or unreadable value resolves to the same
@@ -62,8 +65,23 @@ public struct SessionSettings: Equatable, Sendable {
                     ?? AudioRecordingPreference.defaultEnabled,
                 bitExact: stored.bool(AudioRecordingPreference.bitExactStorageKey)
                     ?? AudioRecordingPreference.defaultBitExact
+            ),
+            processing: ProcessingSettings(
+                noiseReduction: stored.enumValue(NoiseReductionMode.self, NoiseReductionMode.storageKey)
+                    ?? NoiseReductionMode.defaultValue
             )
         )
+    }
+}
+
+/// The app's own processing stage, in front of whichever provider runs (plan 04E). One
+/// setting for every provider and input until replay scores justify per-provider or
+/// per-input rules.
+public struct ProcessingSettings: Equatable, Sendable {
+    public var noiseReduction: NoiseReductionMode
+
+    public init(noiseReduction: NoiseReductionMode = NoiseReductionMode.defaultValue) {
+        self.noiseReduction = noiseReduction
     }
 }
 
