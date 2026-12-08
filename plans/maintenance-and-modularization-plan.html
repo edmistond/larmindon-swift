@@ -173,7 +173,7 @@
         <p class="lede">A maintenance and modularization plan for Larmindon, preparing the audio pipeline and speech-provider boundaries for what comes next.</p>
         <div class="meta">
           <span><strong>Prepared</strong> <time datetime="2026-09-18">18 September 2026</time></span>
-          <span><strong>Status</strong> 01–02 and G implemented (G5 awaiting device check); 03A implemented, awaiting device check</span>
+          <span><strong>Status</strong> 01–02 and G implemented (G5 awaiting device check); 03A implemented</span>
           <span><strong>Audited revision</strong> <code>fe9eeb1</code></span>
           <span><strong>Revised</strong> <time datetime="2026-12-08">8 December 2026</time>, merging the <a href="code-quality-findings.md">December findings</a> (checked at <code>4c06fbe</code>)</span>
           <span><a href="#glossary">Glossary</a></span>
@@ -399,7 +399,7 @@
           <p><strong>What FluidAudio changes.</strong> Today <code>TranscriptionMode</code> has two cases: <code>onDevice</code>, which always means Apple SpeechAnalyzer, and <code>server</code>, whose title is literally “Soniox”. <code>ServerProviderID</code> has one case. FluidAudio is on-device <em>and</em> audio-consuming, so “on-device” can no longer imply “Apple”, and “audio-consuming” can no longer imply “server”. Provider identity has to stand on its own, with on-device versus cloud as a property of the provider rather than the other way round. Stored values must still resolve to today's Apple and Soniox choices. Decided 8 December 2026: the top-bar switch becomes a provider switch (see 03A).</p>
         </div>
         <article class="work" id="task-3a">
-          <span class="work-id">03A · Typed session configuration · Implemented, awaiting device check</span>
+          <span class="work-id">03A · Typed session configuration · Implemented</span>
           <h3>Resolve settings once for each start.</h3>
           <p>Create a typed settings snapshot that contains provider selection, capture settings, and recognition settings. Keep those concerns distinguishable within the snapshot: profanity handling is recognition configuration, while buffer size and voice processing concern capture.</p>
           <p>Centralize preference keys, defaults, decoding, and migration. Preserve existing storage formats and when each setting takes effect. Avoid adding more independent optional parameters to <code>CaptionSession.start</code>; retain its current entry points as compatibility adapters initially.</p>
@@ -422,7 +422,7 @@
             <li><code>cfa78b3</code> — <code>SessionSettings</code> (provider, capture, Apple Speech, and Soniox groups) loads once per Start with explicit fallbacks. <code>CaptionSession</code> stores one value; <code>start(kind:settings:)</code> is the main entry point and the nine-argument <code>start</code>/<code>startIfIdle</code> remain as adapters. The root view dropped six <code>@AppStorage</code> values. No bare key literals remain in views. <code>CLAUDE.md</code> documents how to add a setting.</li>
             <li><code>26c3897</code> — <code>CredentialReadiness</code> separates a missing key from a Keychain failure. The root view asks the session's injected store. The status label names the provider or says “Keychain unavailable”, and Settings shows the Keychain error.</li>
           </ul>
-          <p class="evidence">New tests: <code>SessionSettingsTests</code> (defaults, existing keys and formats, malformed values, clamping, adapter overrides), <code>CredentialReadinessTests</code>, and stored-value pins in <code>UserPreferencesTests</code>. Full local gate passes. <strong>Not done here:</strong> the top-bar control is unchanged (two segments, same icons), because widening it belongs with the third provider. Settings still constructs its own Keychain store, because it has no session; it uses the same store type and readiness logic. <strong>Still open, on device:</strong> existing installs keep their mode, buffer size, voice processing, Soniox format, and key; the mode switch, Start/Stop, and widget launch behave as before; removing the key shows “Soniox key required”.</p>
+          <p class="evidence">New tests: <code>SessionSettingsTests</code> (defaults, existing keys and formats, malformed values, clamping, adapter overrides), <code>CredentialReadinessTests</code>, and stored-value pins in <code>UserPreferencesTests</code>. Full local gate passes. <strong>Not done here:</strong> the top-bar control is unchanged (two segments, same icons), because widening it belongs with the third provider. Settings still constructs its own Keychain store, because it has no session; it uses the same store type and readiness logic. <strong>Device-verified 8 December 2026:</strong> settings carried over and the switch, Start/Stop, and launch behave as before. <strong>Deferred:</strong> removing and re-adding the Soniox key.</p>
         </article>
         <article class="work" id="task-3d">
           <span class="work-id">03D · Typed session state and notices · Added December 2026</span>
@@ -559,7 +559,7 @@
               <tr><td>1 ✓</td><td><a href="#task-g1">G1</a> root observation, credential cache, menu item · <strong>done</strong></td><td>Low</td><td>Unit tests; body re-evaluations in Instruments</td></tr>
               <tr><td>2 ✓</td><td><a href="#task-g2">G2</a> hygiene batch · <strong>done</strong></td><td>Very low</td><td><code>./scripts/check.sh</code></td></tr>
               <tr><td>3 ✓</td><td><a href="#task-g3">G3</a> file moves · <strong>done</strong></td><td>Very low</td><td><code>./scripts/check.sh</code>; one checkpoint per file</td></tr>
-              <tr><td>4 ✓</td><td><a href="#task-3a">03A</a> typed settings; mode enum becomes the provider list · <strong>done</strong>, awaiting device check</td><td>Medium</td><td>Preference and restart tests; stored values resolve identically</td></tr>
+              <tr><td>4 ✓</td><td><a href="#task-3a">03A</a> typed settings; mode enum becomes the provider list · <strong>done</strong></td><td>Medium</td><td>Preference and restart tests; stored values resolve identically</td></tr>
               <tr><td>5</td><td><a href="#task-3d">03D</a> typed state and notices</td><td>Medium</td><td>Interruption/restart tests plus new notice-clearing tests</td></tr>
               <tr><td>6</td><td><a href="#task-3b">03B</a> audio-input capability, fake second provider</td><td>Medium</td><td>Lifecycle tests through the fake provider</td></tr>
               <tr><td>7</td><td>FluidAudio adapter on the 03B seam, with <a href="#task-3c">03C</a> contract tests</td><td>Medium, needs hardware</td><td>Contract tests; on-device sessions on the phone and Mac</td></tr>
