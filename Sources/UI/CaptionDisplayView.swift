@@ -1,19 +1,18 @@
 import SwiftUI
 
 public struct CaptionDisplayView: View {
-    /// Finalized lines and the volatile tail are kept apart, but a volatile update, which
-    /// arrives several times a second while someone is speaking, still re-runs this body and
-    /// rebuilds the finalized `ForEach` collection: its cost grows with transcript length.
-    /// Task G5 in the maintenance plan isolates the finalized list so only the tail is
-    /// diffed. Full scrollback is a feature — sessions run for hours and the transcript is copied
-    /// out afterward — so the finalized list is never trimmed, only left undisturbed.
+    /// Finalized lines and the volatile tail are kept apart so a volatile update, which
+    /// arrives several times a second while someone is speaking, costs the same at hour
+    /// three as at minute one: the finalized rows live in an `Equatable` child that SwiftUI
+    /// skips unless the finalized list itself changed. Full scrollback is a feature —
+    /// sessions run for hours and the transcript is copied out afterward — so the finalized
+    /// list is never trimmed, only left undisturbed.
     public let finalizedChunks: [TranscriptChunk]
     public let volatileCaptions: [VolatileCaption]
     public let fontSize: Double
     public let textColor: Color?
     public let speakerColors: [Color]?
 
-    @Environment(\.colorScheme) private var colorScheme
     @State private var scrollState: CaptionScrollState
     @State private var scrollPosition = ScrollPosition(edge: .top)
 
@@ -21,20 +20,13 @@ public struct CaptionDisplayView: View {
     // urgent content on screen, so dimming it the way `.secondary` does made it the least
     // legible thing in the view — worst in bright sunlight, where reflections wash the dark
     // background toward gray and crush contrast further.
-    private static let volatileTextOpacity: Double = 0.9
+    static let volatileTextOpacity: Double = 0.9
 
-    private static let speakerBarWidth: CGFloat = 3
-    private static let speakerBarInset: CGFloat = 6
-
-    // Spacing is expressed as a multiple of the caption font size, which the user can set
-    // anywhere from 20 to 72. Three tiers: tightest inside a wrapped utterance, wider
-    // between utterances, widest at a speaker change — so turn-taking is visible as shape
-    // before any text is read. On-device transcription reports no speaker, which collapses
-    // every line into one block and leaves the first two tiers doing the work.
     private var layoutMetrics: CaptionLayoutMetrics { CaptionLayoutMetrics(fontSize: CGFloat(fontSize)) }
-    private var textLineSpacing: CGFloat { layoutMetrics.lineSpacing }
-    private var utteranceSpacing: CGFloat { layoutMetrics.utteranceSpacing }
-    private var speakerBlockSpacing: CGFloat { layoutMetrics.speakerBlockSpacing }
+
+    private var rowStyle: CaptionRowStyle {
+        CaptionRowStyle(fontSize: fontSize, textColor: textColor, speakerColors: speakerColors)
+    }
 
     public init(
         finalizedChunks: [TranscriptChunk],
@@ -75,22 +67,22 @@ public struct CaptionDisplayView: View {
     public var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(finalizedChunks.enumerated()), id: \.element.id) { index, chunk in
-                    captionRow(
-                        text: chunk.text,
-                        speakerID: chunk.speakerID,
-                        isVolatile: false,
-                        position: finalizedBlockPosition(at: index)
-                    )
-                    .id(CaptionLine.finalized(chunk).id)
-                }
+                FinalizedCaptionRows(
+                    chunks: finalizedChunks,
+                    lastChunkContinuesIntoTail: lastChunkContinuesIntoTail,
+                    style: rowStyle
+                )
+                // No `.equatable()` here: that wrapper turns the rows into one item, which
+                // makes the LazyVStack lay out every line of the transcript at once and
+                // breaks scroll sizing. SwiftUI uses the `Equatable` conformance without it.
 
                 ForEach(Array(volatileCaptions.enumerated()), id: \.element.id) { index, caption in
-                    captionRow(
+                    CaptionRow(
                         text: caption.text,
                         speakerID: caption.speakerID,
                         isVolatile: true,
-                        position: volatileBlockPosition(at: index)
+                        position: volatileBlockPosition(at: index),
+                        style: rowStyle
                     )
                     .id(caption.id)
                 }
@@ -154,33 +146,17 @@ public struct CaptionDisplayView: View {
         textColor?.opacity(0.65) ?? Color.secondary
     }
 
-    /// Where a line sits within a run of consecutive lines from the same speaker.
-    private struct BlockPosition {
-        let isBlockStart: Bool
-        let isBlockEnd: Bool
-    }
-
-    /// Block positions span the finalized/volatile seam: the volatile tail continues the
-    /// last finalized speaker's block when the speaker matches, exactly as it did when the
-    /// two were one list.
-    private func finalizedBlockPosition(at index: Int) -> BlockPosition {
-        let speakerID = finalizedChunks[index].speakerID
-
-        let isBlockStart = index == 0 || finalizedChunks[index - 1].speakerID != speakerID
-
-        let isBlockEnd: Bool
-        if index + 1 < finalizedChunks.count {
-            isBlockEnd = finalizedChunks[index + 1].speakerID != speakerID
-        } else if let firstVolatile = volatileCaptions.first {
-            isBlockEnd = firstVolatile.speakerID != speakerID
-        } else {
-            isBlockEnd = true
+    /// Whether the last finalized line's speaker block runs on into the volatile tail. The
+    /// tail continues the last finalized speaker's block when the speaker matches, exactly
+    /// as it did when the two were one list.
+    private var lastChunkContinuesIntoTail: Bool {
+        guard let last = finalizedChunks.last, let firstVolatile = volatileCaptions.first else {
+            return false
         }
-
-        return BlockPosition(isBlockStart: isBlockStart, isBlockEnd: isBlockEnd)
+        return firstVolatile.speakerID == last.speakerID
     }
 
-    private func volatileBlockPosition(at index: Int) -> BlockPosition {
+    private func volatileBlockPosition(at index: Int) -> CaptionBlockPosition {
         let speakerID = volatileCaptions[index].speakerID
 
         let isBlockStart: Bool
@@ -196,39 +172,124 @@ public struct CaptionDisplayView: View {
             index == volatileCaptions.count - 1
             || volatileCaptions[index + 1].speakerID != speakerID
 
-        return BlockPosition(isBlockStart: isBlockStart, isBlockEnd: isBlockEnd)
+        return CaptionBlockPosition(isBlockStart: isBlockStart, isBlockEnd: isBlockEnd)
+    }
+}
+
+/// Where a line sits within a run of consecutive lines from the same speaker.
+struct CaptionBlockPosition: Equatable {
+    let isBlockStart: Bool
+    let isBlockEnd: Bool
+}
+
+/// What every caption row needs from the caption view's configuration.
+struct CaptionRowStyle: Equatable {
+    let fontSize: Double
+    let textColor: Color?
+    let speakerColors: [Color]?
+}
+
+/// The finalized lines, as a view SwiftUI can skip.
+///
+/// A volatile update re-runs `CaptionDisplayView.body` several times a second. Without
+/// this wrapper each pass rebuilt an array of every finalized line and re-diffed the whole
+/// `ForEach`, so the cost of a partial caption grew with the length of the meeting. SwiftUI
+/// compares this view with `==` before re-running its body, so the body runs only when the
+/// finalized list or its seam with the tail actually changes: about once per finalized
+/// utterance. The layout tests check both that and that the rows stay lazy.
+///
+/// Equality compares count and the first and last ids rather than every element. That is
+/// exact for how `CaptionStore` mutates the list: it only appends, prepends cleared chunks
+/// on undo, or removes everything, and chunks are immutable with unique ids.
+struct FinalizedCaptionRows: View, Equatable {
+    let chunks: [TranscriptChunk]
+    let lastChunkContinuesIntoTail: Bool
+    let style: CaptionRowStyle
+
+    @Environment(\.captionRenderProbe) private var probe
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.chunks.count == rhs.chunks.count
+            && lhs.chunks.first?.id == rhs.chunks.first?.id
+            && lhs.chunks.last?.id == rhs.chunks.last?.id
+            && lhs.lastChunkContinuesIntoTail == rhs.lastChunkContinuesIntoTail
+            && lhs.style == rhs.style
     }
 
-    private func captionRow(
-        text: String,
-        speakerID: String?,
-        isVolatile: Bool,
-        position: BlockPosition
-    ) -> some View {
+    var body: some View {
+        let _ = probe?.finalizedListBodies += 1
+        ForEach(Array(chunks.enumerated()), id: \.element.id) { index, chunk in
+            CaptionRow(
+                text: chunk.text,
+                speakerID: chunk.speakerID,
+                isVolatile: false,
+                position: blockPosition(at: index),
+                style: style
+            )
+            .id(CaptionLine.finalized(chunk).id)
+        }
+    }
+
+    private func blockPosition(at index: Int) -> CaptionBlockPosition {
+        let speakerID = chunks[index].speakerID
+        let isBlockStart = index == 0 || chunks[index - 1].speakerID != speakerID
+        let isBlockEnd: Bool
+        if index + 1 < chunks.count {
+            isBlockEnd = chunks[index + 1].speakerID != speakerID
+        } else {
+            isBlockEnd = !lastChunkContinuesIntoTail
+        }
+        return CaptionBlockPosition(isBlockStart: isBlockStart, isBlockEnd: isBlockEnd)
+    }
+}
+
+/// One caption line, finalized or volatile.
+struct CaptionRow: View {
+    let text: String
+    let speakerID: String?
+    let isVolatile: Bool
+    let position: CaptionBlockPosition
+    let style: CaptionRowStyle
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.captionRenderProbe) private var probe
+
+    private static let speakerBarWidth: CGFloat = 3
+    private static let speakerBarInset: CGFloat = 6
+
+    // Spacing is expressed as a multiple of the caption font size, which the user can set
+    // anywhere from 20 to 72. Three tiers: tightest inside a wrapped utterance, wider
+    // between utterances, widest at a speaker change — so turn-taking is visible as shape
+    // before any text is read. On-device transcription reports no speaker, which collapses
+    // every line into one block and leaves the first two tiers doing the work.
+    private var layoutMetrics: CaptionLayoutMetrics { CaptionLayoutMetrics(fontSize: CGFloat(style.fontSize)) }
+
+    var body: some View {
+        let _ = probe?.rowBodies += 1
         Text(AttributedString(text))
             .foregroundStyle(
-                (textColor ?? Color.primary)
-                    .opacity(isVolatile ? Self.volatileTextOpacity : 1)
+                (style.textColor ?? Color.primary)
+                    .opacity(isVolatile ? CaptionDisplayView.volatileTextOpacity : 1)
             )
-            .font(.system(size: fontSize, weight: .regular, design: .default))
-            .lineSpacing(textLineSpacing)
+            .font(.system(size: style.fontSize, weight: .regular, design: .default))
+            .lineSpacing(layoutMetrics.lineSpacing)
             .textSelection(.enabled)
             .padding(.horizontal, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
             // Inside the bar: consecutive utterances from one speaker keep their breathing
             // room while the bar runs unbroken through the gap, so a speaker's turn reads
             // as one block.
-            .padding(.bottom, position.isBlockEnd ? 0 : utteranceSpacing)
+            .padding(.bottom, position.isBlockEnd ? 0 : layoutMetrics.utteranceSpacing)
             .overlay(alignment: .leading) {
                 if let speakerID {
-                    speakerBar(for: speakerID, position: position)
+                    speakerBar(for: speakerID)
                 }
             }
             // Outside the bar, so the bar actually breaks here.
-            .padding(.bottom, position.isBlockEnd ? speakerBlockSpacing : 0)
+            .padding(.bottom, position.isBlockEnd ? layoutMetrics.speakerBlockSpacing : 0)
     }
 
-    private func speakerBar(for speakerID: String, position: BlockPosition) -> some View {
+    private func speakerBar(for speakerID: String) -> some View {
         // Square through the middle of a block so adjacent segments meet flush and read as
         // one unbroken rule; only the block's outer ends are rounded. A capsule on every
         // line would pinch at each junction and undo the merge.
@@ -242,7 +303,7 @@ public struct CaptionDisplayView: View {
             SpeakerColor.color(
                 for: speakerID,
                 scheme: colorScheme,
-                customPalette: speakerColors
+                customPalette: style.speakerColors
             )
         )
         .frame(width: Self.speakerBarWidth)
@@ -251,6 +312,18 @@ public struct CaptionDisplayView: View {
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
+}
+
+/// Counts body evaluations so layout tests can prove which parts of the caption view a
+/// given update re-runs. Nil outside tests; the cost then is one environment read.
+@MainActor
+final class CaptionRenderProbe {
+    var finalizedListBodies = 0
+    var rowBodies = 0
+}
+
+extension EnvironmentValues {
+    @Entry var captionRenderProbe: CaptionRenderProbe?
 }
 
 private enum SpeakerColor {

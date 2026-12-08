@@ -15,6 +15,7 @@ final class CaptionDisplayLayoutTests: XCTestCase {
         var volatile: [VolatileCaption] = []
         var height: CGFloat = 560
         var fontSize: Double = 38
+        let probe = CaptionRenderProbe()
     }
 
     private struct FixtureView: View {
@@ -28,6 +29,7 @@ final class CaptionDisplayLayoutTests: XCTestCase {
             )
             .frame(height: fixture.height)
             .frame(maxHeight: .infinity, alignment: .top)
+            .environment(\.captionRenderProbe, fixture.probe)
         }
     }
 
@@ -176,6 +178,55 @@ final class CaptionDisplayLayoutTests: XCTestCase {
         fixture.fontSize = 20
         await settle()
         assertAtTop(scroll)
+    }
+
+    func testVolatileUpdatesDoNotRebuildFinalizedRows() async throws {
+        let fixture = Fixture()
+        fixture.finalized = (0..<40).map {
+            TranscriptChunk(text: "Finalized caption \($0) in a long meeting.", speakerID: "1")
+        }
+        fixture.volatile = [VolatileCaption(text: "Partial", speakerID: "1")]
+        let window = try host(fixture)
+        defer { window.isHidden = true }
+        await settle()
+        let scroll = try XCTUnwrap(findScrollView(in: window))
+        assertAtBottom(scroll)
+
+        fixture.probe.finalizedListBodies = 0
+        fixture.probe.rowBodies = 0
+        for text in ["Partial caption", "Partial caption grows", "Partial caption grows longer"] {
+            fixture.volatile = [VolatileCaption(text: text, speakerID: "1")]
+            await settle()
+        }
+        XCTAssertEqual(fixture.probe.finalizedListBodies, 0, "a partial update re-ran the finalized list")
+        // Only the one volatile row re-renders per update.
+        XCTAssertLessThanOrEqual(fixture.probe.rowBodies, 3)
+        assertAtBottom(scroll)
+
+        // A new speaker in the tail changes how the last finalized line ends.
+        fixture.volatile = [VolatileCaption(text: "Someone else", speakerID: "2")]
+        await settle()
+        XCTAssertGreaterThan(fixture.probe.finalizedListBodies, 0)
+
+        fixture.probe.finalizedListBodies = 0
+        fixture.finalized.append(TranscriptChunk(text: "Someone else finished.", speakerID: "2"))
+        fixture.volatile = []
+        await settle()
+        XCTAssertGreaterThan(fixture.probe.finalizedListBodies, 0)
+        assertAtBottom(scroll)
+    }
+
+    func testLongTranscriptRendersOnlyVisibleRows() async throws {
+        let fixture = Fixture()
+        fixture.finalized = (0..<3_000).map {
+            TranscriptChunk(text: "Line \($0) of a three-hour meeting transcript.", speakerID: $0 % 7 == 0 ? "2" : "1")
+        }
+        let window = try host(fixture)
+        defer { window.isHidden = true }
+        await settle()
+        let scroll = try XCTUnwrap(findScrollView(in: window))
+        assertAtBottom(scroll)
+        XCTAssertLessThan(fixture.probe.rowBodies, 300, "the finalized list stopped being lazy")
     }
 
     private func host(_ fixture: Fixture) throws -> UIWindow {
