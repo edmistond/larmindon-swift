@@ -19,8 +19,13 @@ public final class CaptionSession {
         set { settings.provider = newValue }
     }
     public private(set) var activeMode: TranscriptionMode?
-    public private(set) var speechAnalyzerState = "Idle"
-    public private(set) var lastError: String?
+    public private(set) var phase: SessionPhase = .idle
+    /// The banner above the captions, if any, and what raised it.
+    public private(set) var notice: SessionNotice?
+    /// `phase` as the text the Microphone panel shows.
+    public var speechAnalyzerState: String { phase.title }
+    /// The banner text, if any.
+    public var lastError: String? { notice?.message }
     public private(set) var lastVolatileResult: String = ""
     public private(set) var audioLevels = AudioLevelSnapshot()
     public private(set) var activeAudioBufferFrameCount: Int?
@@ -87,8 +92,6 @@ public final class CaptionSession {
     /// Time source for capture status thresholds; tests substitute a manual clock.
     @ObservationIgnored
     var captureStatusClock: @MainActor () -> ContinuousClock.Instant = { ContinuousClock.now }
-    private var silentCaptureWarning: String?
-    private var reconnectingWarning: String?
     /// When `audioLevels` was last written for a level-only change. See `publishAudioLevels`.
     private var lastLevelOnlyPublish: ContinuousClock.Instant?
     /// Minimum spacing between level-only writes. Capture delivers a snapshot per buffer
@@ -319,11 +322,9 @@ public final class CaptionSession {
             activeSource = source
             activeAudioBufferFrameCount = sourceKind == .live ? self.audioBufferFrameCount : nil
             store.isRunning = true
-            lastError = nil
-            silentCaptureWarning = nil
-            reconnectingWarning = nil
+            notice = nil
             isReconnecting = false
-            speechAnalyzerState = "Starting \(source.name)"
+            phase = .starting(sourceName: source.name)
             activeMode = nil
             captureStatusTracker.start(mode: mode, at: captureStatusClock())
             publishCaptureStatus()
@@ -416,7 +417,7 @@ public final class CaptionSession {
                 return
             }
             activeMode = mode
-            speechAnalyzerState = "Running \(source.name)"
+            phase = .running(sourceName: source.name)
             startSilentCaptureWatchdog(generation: generation)
             captureStatusTracker.captureDidStart(at: captureStatusClock())
             refreshCaptureStatus()
@@ -437,8 +438,8 @@ public final class CaptionSession {
             )
         } catch {
             guard generation == transitionGeneration, !Task.isCancelled else { return }
-            lastError = error.localizedDescription
-            speechAnalyzerState = "Error"
+            notice = SessionNotice(.error, error.localizedDescription)
+            phase = .failed
             await diagnostics.record(
                 category: "error",
                 name: "transcription_start_failed",
@@ -451,8 +452,8 @@ public final class CaptionSession {
             await stopActive(cancelAudioRouteRecovery: true)
             guard generation == transitionGeneration, !Task.isCancelled else { return }
             requestedMode = mode
-            speechAnalyzerState = "Error"
-            lastError = error.localizedDescription
+            phase = .failed
+            notice = SessionNotice(.error, error.localizedDescription)
         }
     }
 
@@ -540,7 +541,6 @@ public final class CaptionSession {
         audioLevels = AudioLevelSnapshot()
         lastLevelOnlyPublish = nil
         isReconnecting = false
-        reconnectingWarning = nil
         activeMode = nil
         activeInputDeviceID = nil
         activeAudioBufferFrameCount = nil
@@ -571,7 +571,7 @@ public final class CaptionSession {
             Task { await source.stop() }
         }
         if !preserveRunningState || !store.isRunning {
-            speechAnalyzerState = "Stopped"
+            phase = .stopped
         }
         microphoneCapabilities.refresh()
         await diagnostics.record(
@@ -843,9 +843,8 @@ public final class CaptionSession {
             store.appendFinalized(segments)
         case .failure(let message):
             isReconnecting = false
-            reconnectingWarning = nil
-            lastError = message
-            speechAnalyzerState = "Error"
+            notice = SessionNotice(.error, message)
+            phase = .failed
             scheduleFailureStop()
             // When this happens with the app in the background, `lastError` goes unread
             // and the session is gone. The notifier stays quiet in the foreground.
@@ -854,14 +853,12 @@ public final class CaptionSession {
             }
         case .connectionInterrupted(let message):
             isReconnecting = true
-            reconnectingWarning = message
-            lastError = message
-            speechAnalyzerState = "Reconnecting"
+            notice = SessionNotice(.reconnecting, message)
+            phase = .reconnecting
         case .connectionRestored:
             isReconnecting = false
-            if let warning = reconnectingWarning, lastError == warning { lastError = nil }
-            reconnectingWarning = nil
-            if let activeSource { speechAnalyzerState = "Running \(activeSource.name)" }
+            if notice?.source == .reconnecting { notice = nil }
+            if let activeSource { phase = .running(sourceName: activeSource.name) }
         }
     }
 
@@ -870,10 +867,7 @@ public final class CaptionSession {
     /// meter deduplication and display throttling must not hide that from the watchdog.
     func receiveAudioLevels(_ snapshot: AudioLevelSnapshot) {
         didReceiveAudioSinceStart = true
-        if let warning = silentCaptureWarning {
-            if lastError == warning { lastError = nil }
-            silentCaptureWarning = nil
-        }
+        if notice?.source == .silentCapture { notice = nil }
         captureStatusTracker.audioArrived(
             silent: CaptureStatusTracker.isEffectivelySilent(snapshot),
             at: captureStatusClock()
@@ -995,8 +989,7 @@ public final class CaptionSession {
             #else
             let warning = "No audio is arriving from “\(inputName)”."
             #endif
-            silentCaptureWarning = warning
-            lastError = warning
+            notice = SessionNotice(.silentCapture, warning)
         }
     }
 
@@ -1011,7 +1004,7 @@ public final class CaptionSession {
             }
             await stopActive(cancelAudioRouteRecovery: true)
             guard generation == transitionGeneration, !Task.isCancelled else { return }
-            speechAnalyzerState = "Error"
+            phase = .failed
         }
     }
 
@@ -1085,7 +1078,7 @@ public final class CaptionSession {
             // teardown it isn't, and the resume decision would read the wrong answer.
             wasRunningBeforeInterruption = store.isRunning
             if store.isRunning {
-                speechAnalyzerState = "Interrupted"
+                phase = .interrupted
                 isInterrupted = true
             }
 
@@ -1145,8 +1138,8 @@ public final class CaptionSession {
             // than briefly on whatever the dead capture last implied.
             markCaptureStopped()
             isInterrupted = false
-            lastError = reason.message
-            speechAnalyzerState = "Error"
+            notice = SessionNotice(.interruption, reason.message)
+            phase = .failed
 
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -1269,8 +1262,11 @@ public final class CaptionSession {
                 start(kind: sourceKind, mode: requestedMode)
             case .selectedInputUnavailable(let name):
                 await stopActive(cancelAudioRouteRecovery: false)
-                lastError = "The selected audio input “\(name)” disconnected. Captions stopped."
-                speechAnalyzerState = "Input disconnected"
+                notice = SessionNotice(
+                    .inputDisconnected,
+                    "The selected audio input “\(name)” disconnected. Captions stopped."
+                )
+                phase = .inputDisconnected
             }
         }
     }

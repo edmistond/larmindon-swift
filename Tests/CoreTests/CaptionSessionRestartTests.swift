@@ -111,6 +111,42 @@ final class CaptionSessionRestartTests: XCTestCase {
         await session.stop()
     }
 
+    func testEachNoticeIsClearedOnlyByItsOwnSource() async {
+        let (session, source) = await quietSession()
+        await waitForAudioWatchdog(session)
+        XCTAssertEqual(session.notice?.source, .silentCapture)
+
+        // A restored connection answers only a reconnecting notice.
+        source.resultContinuation.yield(.connectionRestored)
+        source.resultContinuation.yield(.volatile("marker"))
+        await waitUntil { session.lastVolatileResult == "marker" }
+        XCTAssertEqual(session.notice?.source, .silentCapture)
+
+        source.resultContinuation.yield(.connectionInterrupted("Lost the connection."))
+        await waitUntil { session.notice?.source == .reconnecting }
+        XCTAssertEqual(session.phase, .reconnecting)
+
+        // Arriving audio answers only a silent-capture notice.
+        session.receiveAudioLevels(AudioLevelSnapshot())
+        XCTAssertEqual(session.notice, SessionNotice(.reconnecting, "Lost the connection."))
+
+        source.resultContinuation.yield(.connectionRestored)
+        await waitUntil { session.notice == nil }
+        XCTAssertEqual(session.phase, .running(sourceName: source.name))
+        await session.stop()
+        XCTAssertEqual(session.phase, .stopped)
+    }
+
+    func testProviderFailureSetsFailedPhaseAndErrorNotice() async {
+        let (session, source) = await quietSession()
+        source.resultContinuation.yield(.failure("Provider connection failed"))
+        await waitUntil { !session.store.isRunning }
+        XCTAssertEqual(session.notice, SessionNotice(.error, "Provider connection failed"))
+        XCTAssertTrue(session.phase.isFailed)
+        XCTAssertEqual(session.speechAnalyzerState, "Error")
+        await session.stop()
+    }
+
     func testAudioDoesNotClearAnUnrelatedProviderFailure() async {
         let (session, source) = await quietSession()
         await waitForAudioWatchdog(session)

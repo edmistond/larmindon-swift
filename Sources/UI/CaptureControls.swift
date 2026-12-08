@@ -129,7 +129,7 @@ struct CaptureStatusLabel: View {
             }
             return "\(status.title) · \(activeMode.title)"
         }
-        if session.speechAnalyzerState != "Error" {
+        if !session.phase.isFailed {
             switch credentialReadiness {
             case .missing:
                 return "\(session.requestedMode.providerName) key required"
