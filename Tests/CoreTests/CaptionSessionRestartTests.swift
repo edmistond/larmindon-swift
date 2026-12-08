@@ -145,6 +145,22 @@ final class CaptionSessionRestartTests: XCTestCase {
         XCTAssertTrue(session.phase.isFailed)
         XCTAssertEqual(session.speechAnalyzerState, "Error")
         await session.stop()
+        XCTAssertEqual(session.notice?.source, .error, "an error explains the stop and stays")
+    }
+
+    func testStopClearsNoticesThatDescribeTheLiveSession() async {
+        let (session, source) = await quietSession()
+        source.resultContinuation.yield(.connectionInterrupted("Lost the connection."))
+        await waitUntil { session.notice?.source == .reconnecting }
+        await session.stop()
+        XCTAssertNil(session.notice)
+
+        session.start()
+        await waitUntil { session.activeMode != nil }
+        await waitForAudioWatchdog(session)
+        XCTAssertEqual(session.notice?.source, .silentCapture)
+        await session.stop()
+        XCTAssertNil(session.notice)
     }
 
     func testAudioDoesNotClearAnUnrelatedProviderFailure() async {

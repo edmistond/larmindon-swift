@@ -572,6 +572,11 @@ public final class CaptionSession {
         }
         if !preserveRunningState || !store.isRunning {
             phase = .stopped
+            // These describe a live session; once it has stopped they are stale. Errors,
+            // interruption give-up, and a disconnected input stay up to explain the stop.
+            if let source = notice?.source, source == .reconnecting || source == .silentCapture {
+                notice = nil
+            }
         }
         microphoneCapabilities.refresh()
         await diagnostics.record(
