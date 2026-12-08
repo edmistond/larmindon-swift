@@ -547,6 +547,7 @@ public final class CaptionSession {
         activeCapture = nil
         activeSource = nil
         processingTask = nil
+        captionLog?.appendUnfinalized(store.volatileCaptions)
         captionLog = nil
         if isRecording { AudioRecordingStore.activeFolder = nil }
         isRecording = false
@@ -1039,7 +1040,10 @@ public final class CaptionSession {
         }
         try await capture.start()
         activeVoiceProcessingEnabled = capture.activeVoiceProcessingEnabled
-        try? await recorder?.setVoiceProcessingActive(capture.activeVoiceProcessingEnabled)
+        try? await recorder?.captureStarted(
+            voiceProcessingActive: capture.activeVoiceProcessingEnabled,
+            microphone: recordingMicrophoneFields()
+        )
         return true
     }
 

@@ -132,11 +132,16 @@ final class AudioRecordingTests: XCTestCase {
         var log: RecordingCaptionLog? = RecordingCaptionLog(folder: folder, startedAt: start)
         log?.append("Hello there.", at: start + .milliseconds(1_250))
         log?.append("Second.", speaker: "2", at: start + .seconds(3))
+        log?.appendUnfinalized(
+            [VolatileCaption(id: "v", text: "still speaking", speakerID: nil, updatedAt: .now)],
+            at: start + .seconds(4)
+        )
         log = nil
 
         let lines = try String(contentsOf: folder.appending(path: "captions.jsonl"), encoding: .utf8)
             .split(separator: "\n")
-        XCTAssertEqual(lines.count, 2)
+        XCTAssertEqual(lines.count, 3)
+        XCTAssertEqual(String(lines[2]), #"{"final":false,"t_ms":4000,"text":"still speaking"}"#)
         XCTAssertEqual(String(lines[0]), #"{"t_ms":1250,"text":"Hello there."}"#)
         XCTAssertEqual(String(lines[1]), #"{"speaker":"2","t_ms":3000,"text":"Second."}"#)
     }

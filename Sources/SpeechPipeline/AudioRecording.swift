@@ -109,8 +109,11 @@ actor AudioRecordingWriter {
         try Self.write(metadata, to: folder)
     }
 
-    func setVoiceProcessingActive(_ active: Bool?) throws {
-        metadata.voiceProcessingActive = active
+    /// What capture actually applied, known only once it is running. iOS reports the
+    /// Control Center mic mode in effect only after capture starts, too.
+    func captureStarted(voiceProcessingActive: Bool?, microphone: [String: String]) throws {
+        metadata.voiceProcessingActive = voiceProcessingActive
+        metadata.microphone = microphone
         try Self.write(metadata, to: folder)
     }
 
@@ -228,6 +231,8 @@ final class RecordingCaptionLog {
         let tMs: Int
         let text: String
         let speaker: String?
+        /// Present, and false, only for text still unfinalized when captions stopped.
+        let final: Bool?
     }
 
     private let handle: FileHandle?
@@ -256,13 +261,27 @@ final class RecordingCaptionLog {
         }
     }
 
-    func append(_ text: String, speaker: String? = nil, at now: ContinuousClock.Instant = .now) {
+    /// Text still on screen but not yet finalized when captions stop. Soniox finalizes a
+    /// few seconds behind speech, so without this a short session logs nothing.
+    func appendUnfinalized(_ captions: [VolatileCaption], at now: ContinuousClock.Instant = .now) {
+        for caption in captions where !caption.text.isEmpty {
+            append(caption.text, speaker: caption.speakerID, final: false, at: now)
+        }
+    }
+
+    func append(
+        _ text: String,
+        speaker: String? = nil,
+        final: Bool? = nil,
+        at now: ContinuousClock.Instant = .now
+    ) {
         guard let handle else { return }
         let elapsed = startedAt.duration(to: now)
         let line = Line(
             tMs: Int(elapsed.components.seconds) * 1_000 + Int(elapsed.components.attoseconds / 1_000_000_000_000_000),
             text: text,
-            speaker: speaker
+            speaker: speaker,
+            final: final
         )
         guard var data = try? encoder.encode(line) else { return }
         data.append(0x0A)
