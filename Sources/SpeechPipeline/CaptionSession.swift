@@ -343,6 +343,7 @@ public final class CaptionSession {
                 )
                 guard generation == transitionGeneration, !Task.isCancelled else { return }
                 activeInputDeviceID = routeManager.preferredInputDeviceID
+                routeManager.refresh()
                 await recordCurrentAudioRoute(reason: "capture_start")
             }
 
@@ -993,8 +994,9 @@ public final class CaptionSession {
         }
     }
 
+    /// Records the route as `routeManager` currently reports it. Callers refresh first when
+    /// the manager may be stale; a route-change callback arrives already refreshed.
     private func recordCurrentAudioRoute(reason: String) async {
-        routeManager.refresh()
         var fields = [
             "requested_input":
                 DiagnosticRedaction.identifier(
