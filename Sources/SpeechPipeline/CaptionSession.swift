@@ -373,36 +373,14 @@ public final class CaptionSession {
             }
 
             guard generation == transitionGeneration, !Task.isCancelled else { return }
-            if sourceKind == .live, mode.consumesSessionAudio,
-                let sonioxSource = source as? SonioxTranscriptionSource
-            {
-                let capture = AudioCaptureSession(
-                    inputDeviceID: routeManager.preferredInputDeviceID,
-                    bufferFrameCount: audioBufferFrameCount,
-                    voiceProcessingEnabled: requestedVoiceProcessingEnabled,
-                    diagnostics: diagnostics
-                )
-                activeCapture = capture
-                captureLevelTask = Task {
-                    for await snapshot in capture.levelUpdates {
-                        guard !Task.isCancelled,
-                            generation == self.transitionGeneration
-                        else { return }
-                        self.receiveAudioLevels(snapshot)
-                    }
-                }
-                try await sonioxSource.start(
-                    audioFrames: capture.frames
-                )
-                guard generation == transitionGeneration,
-                    !Task.isCancelled
-                else {
-                    await sonioxSource.stop()
-                    return
-                }
-                try await capture.start()
-                activeVoiceProcessingEnabled =
-                    capture.activeVoiceProcessingEnabled
+            if sourceKind == .live, mode.consumesSessionAudio {
+                guard
+                    try await startWithSessionCapture(
+                        source: source,
+                        mode: mode,
+                        generation: generation
+                    )
+                else { return }
             } else {
                 try await source.start()
                 if let source = source as? LiveSpeechAnalyzerTranscriptionSource {
@@ -996,6 +974,42 @@ public final class CaptionSession {
             #endif
             notice = SessionNotice(.silentCapture, warning)
         }
+    }
+
+    /// Starts an audio-consuming provider on a new `AudioCaptureSession`. The provider gets
+    /// the frame stream before capture starts, so no audio is missed. Returns false when a
+    /// newer transition superseded this one; the provider has been stopped in that case.
+    private func startWithSessionCapture(
+        source: any TranscriptionSource,
+        mode: TranscriptionMode,
+        generation: Int
+    ) async throws -> Bool {
+        guard let audioSource = source as? any SessionAudioTranscriptionSource else {
+            throw TranscriptionSourceError.unavailable(
+                "\(mode.providerName) can’t take audio from the app’s capture."
+            )
+        }
+        let capture = AudioCaptureSession(
+            inputDeviceID: routeManager.preferredInputDeviceID,
+            bufferFrameCount: audioBufferFrameCount,
+            voiceProcessingEnabled: requestedVoiceProcessingEnabled,
+            diagnostics: diagnostics
+        )
+        activeCapture = capture
+        captureLevelTask = Task {
+            for await snapshot in capture.levelUpdates {
+                guard !Task.isCancelled, generation == self.transitionGeneration else { return }
+                self.receiveAudioLevels(snapshot)
+            }
+        }
+        try await audioSource.start(audioFrames: capture.frames)
+        guard generation == transitionGeneration, !Task.isCancelled else {
+            await audioSource.stop()
+            return false
+        }
+        try await capture.start()
+        activeVoiceProcessingEnabled = capture.activeVoiceProcessingEnabled
+        return true
     }
 
     private func scheduleFailureStop() {

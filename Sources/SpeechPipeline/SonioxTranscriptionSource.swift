@@ -28,7 +28,7 @@ struct SonioxReconnectPolicy: Sendable {
 }
 
 @MainActor
-public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSource {
+public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSource, SessionAudioTranscriptionSource {
     public let name = "Soniox"
     public let results: AsyncStream<CaptionResult>
     public let levelUpdates: AsyncStream<AudioLevelSnapshot>

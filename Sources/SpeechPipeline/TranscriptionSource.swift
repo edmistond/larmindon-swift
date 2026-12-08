@@ -56,6 +56,16 @@ public enum TranscriptionSourceError: LocalizedError, Equatable {
     }
 }
 
+/// A provider that takes its audio from the session's `AudioCaptureSession` instead of
+/// opening the microphone itself. `CaptionSession` hands every such provider the same
+/// frame stream, whatever the provider is; it never checks for a concrete type.
+///
+/// Call this instead of `start()`, before capture starts, so no frames are missed.
+@MainActor
+protocol SessionAudioTranscriptionSource: TranscriptionSource {
+    func start(audioFrames: AsyncStream<CapturedAudioFrame>) async throws
+}
+
 /// Opt-in for providers whose capture is owned by CaptionSession and whose stop is
 /// bounded. After capture ends they may drain independently, without accessing the
 /// shared audio session. Sources that own their microphone must stop synchronously.
