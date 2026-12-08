@@ -165,7 +165,7 @@ final class SonioxOpusEncoder: SonioxWireEncoder, @unchecked Sendable {
             packetCapacity: 16,
             maximumPacketSize: max(converter.maximumOutputPacketSize, 1)
         )
-        let inputProvider = SonioxOpusInputProvider(buffer: pcm)
+        let inputProvider = AudioConverterInputProvider(buffer: pcm)
         var conversionError: NSError?
         let status = converter.convert(to: output, error: &conversionError) { _, inputStatus in
             inputProvider.nextBuffer(inputStatus: inputStatus)
@@ -334,7 +334,7 @@ final class SonioxFLACEncoder: SonioxWireEncoder, @unchecked Sendable {
 
         // A maximum-size capture buffer (2048 frames at 48 kHz) is about two blocks; the
         // loop below drains anything beyond capacity regardless.
-        let inputProvider = SonioxOpusInputProvider(buffer: pcm)
+        let inputProvider = AudioConverterInputProvider(buffer: pcm)
         var encoded = Data()
         while true {
             let output = AVAudioCompressedBuffer(
@@ -397,27 +397,5 @@ final class SonioxFLACEncoder: SonioxWireEncoder, @unchecked Sendable {
         for index in stride(from: bytes - 1, through: 0, by: -1) {
             data.append(UInt8(truncatingIfNeeded: value >> (8 * index)))
         }
-    }
-}
-
-private final class SonioxOpusInputProvider: @unchecked Sendable {
-    private let buffer: AVAudioPCMBuffer
-    private var didProvideInput = false
-
-    init(buffer: AVAudioPCMBuffer) {
-        self.buffer = buffer
-    }
-
-    func nextBuffer(
-        inputStatus: UnsafeMutablePointer<AVAudioConverterInputStatus>
-    ) -> AVAudioBuffer? {
-        guard !didProvideInput else {
-            // Not end of stream: the converter keeps any partial packet for the next call.
-            inputStatus.pointee = .noDataNow
-            return nil
-        }
-        didProvideInput = true
-        inputStatus.pointee = .haveData
-        return buffer
     }
 }

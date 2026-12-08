@@ -1254,7 +1254,7 @@ final class SonioxPCMConverter: @unchecked Sendable {
             return nil
         }
 
-        let inputProvider = SonioxAudioConverterInputProvider(
+        let inputProvider = AudioConverterInputProvider(
             buffer: buffer
         )
         var conversionError: NSError?
@@ -1303,29 +1303,5 @@ extension SonioxPCMConverter: SonioxWireEncoder {
         lock.lock()
         defer { lock.unlock() }
         return .seconds(Double(framesEmitted) / outputFormat.sampleRate)
-    }
-}
-
-private final class SonioxAudioConverterInputProvider:
-    @unchecked Sendable
-{
-    private let buffer: AVAudioPCMBuffer
-    private var didProvideInput = false
-
-    init(buffer: AVAudioPCMBuffer) {
-        self.buffer = buffer
-    }
-
-    func nextBuffer(
-        inputStatus:
-            UnsafeMutablePointer<AVAudioConverterInputStatus>
-    ) -> AVAudioBuffer? {
-        guard !didProvideInput else {
-            inputStatus.pointee = .noDataNow
-            return nil
-        }
-        didProvideInput = true
-        inputStatus.pointee = .haveData
-        return buffer
     }
 }

@@ -64,7 +64,12 @@ final class DynamicAudioBufferConverter: @unchecked Sendable {
     }
 }
 
-private final class AudioConverterInputProvider: @unchecked Sendable {
+/// Hands one buffer to an `AVAudioConverter` input block, then reports no data.
+///
+/// Shared by every converter in the pipeline (on-device conversion, Soniox resampling, and
+/// the Opus and FLAC encoders). `.noDataNow` rather than `.endOfStream` after the buffer:
+/// the converter keeps any partial packet or resampler state for the next call.
+final class AudioConverterInputProvider: @unchecked Sendable {
     private let buffer: AVAudioPCMBuffer
     private var didProvideInput = false
 
