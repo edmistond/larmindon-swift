@@ -464,6 +464,26 @@ public enum AudioRecordingPreference {
     public static let defaultBitExact = false
 }
 
+/// How long an unlabeled recording is kept. A labeled recording is kept until deleted:
+/// adding a label is how a recording is marked as worth keeping.
+public enum RecordingRetention: Int, CaseIterable, Identifiable, Sendable {
+    case threeDays = 3
+    case sevenDays = 7
+    case thirtyDays = 30
+
+    public static let storageKey = "recordingRetentionDays"
+    public static let defaultValue = RecordingRetention.threeDays
+
+    public var id: Int { rawValue }
+    public var days: Int { rawValue }
+    public var title: String { "\(rawValue) days" }
+
+    /// The stored choice, or the default when it is missing or not one of the options.
+    public static func load(from defaults: UserDefaults = .standard) -> RecordingRetention {
+        (defaults.object(forKey: storageKey) as? Int).flatMap(RecordingRetention.init(rawValue:)) ?? defaultValue
+    }
+}
+
 public enum VoiceProcessingPreference {
     public static let storageKey = "voiceProcessingEnabled"
     public static let defaultValue = true

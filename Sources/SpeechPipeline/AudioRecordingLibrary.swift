@@ -8,9 +8,32 @@ struct SavedRecording: Identifiable, Equatable, Sendable {
     let sizeBytes: Int64
 
     var id: URL { folder }
+
+    /// Whether `other` names this recording's folder. URLs for the same directory can differ
+    /// by a trailing slash, so compare standardized paths.
+    func isFolder(_ other: URL?) -> Bool {
+        guard let other else { return false }
+        return Self.path(of: folder) == Self.path(of: other)
+    }
+
+    private static func path(of url: URL) -> String {
+        var path = url.standardizedFileURL.path(percentEncoded: false)
+        while path.count > 1, path.hasSuffix("/") { path.removeLast() }
+        return path
+    }
     var name: String { folder.lastPathComponent }
     /// Never finished: the app stopped before the recording ended (or it is still running).
     var isIncomplete: Bool { metadata?.endedAt == nil }
+    /// Labeled recordings are never deleted automatically.
+    var isLabeled: Bool { metadata?.label != nil }
+    /// When the recording started; the folder's creation date if the metadata is unreadable.
+    let startedAt: Date?
+
+    /// When an unlabeled recording is deleted automatically. Nil for a labeled one.
+    func expiresAt(retention: RecordingRetention) -> Date? {
+        guard !isLabeled, let startedAt else { return nil }
+        return Calendar.current.date(byAdding: .day, value: retention.days, to: startedAt)
+    }
 }
 
 /// Reads and changes the saved recordings under `AudioRecordingStore.directory`.
@@ -26,8 +49,34 @@ enum AudioRecordingLibrary {
         return
             folders
             .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
-            .map { SavedRecording(folder: $0, metadata: readMetadata(in: $0), sizeBytes: size(of: $0)) }
+            .map { folder in
+                let metadata = readMetadata(in: folder)
+                return SavedRecording(
+                    folder: folder,
+                    metadata: metadata,
+                    sizeBytes: size(of: folder),
+                    startedAt: metadata.flatMap { AudioRecordingMetadata.date(fromTimestamp: $0.startedAt) }
+                        ?? (try? folder.resourceValues(forKeys: [.creationDateKey]).creationDate)
+                )
+            }
             .sorted { $0.name > $1.name }
+    }
+
+    /// Deletes unlabeled recordings older than `retention`, never the one being written.
+    /// Returns how many were removed.
+    @discardableResult
+    static func removeExpired(
+        retention: RecordingRetention,
+        now: Date = .now,
+        excluding active: URL?,
+        from directory: URL = AudioRecordingStore.directory
+    ) -> Int {
+        var removed = 0
+        for recording in load(from: directory) where !recording.isFolder(active) {
+            guard let expiresAt = recording.expiresAt(retention: retention), expiresAt <= now else { continue }
+            if (try? delete(recording)) != nil { removed += 1 }
+        }
+        return removed
     }
 
     static func totalSize(of recordings: [SavedRecording]) -> Int64 {
@@ -68,5 +117,18 @@ enum AudioRecordingLibrary {
         return files.reduce(0) { total, file in
             total + Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
         }
+    }
+}
+
+/// Automatic cleanup of expired recordings, run at launch and whenever a recording starts.
+/// No background timer, so it costs nothing while the app is idle.
+public enum AudioRecordingCleanup {
+    @MainActor
+    public static func run(defaults: UserDefaults = .standard) async {
+        let retention = RecordingRetention.load(from: defaults)
+        let active = AudioRecordingStore.activeFolder
+        await Task.detached(priority: .utility) {
+            _ = AudioRecordingLibrary.removeExpired(retention: retention, excluding: active)
+        }.value
     }
 }

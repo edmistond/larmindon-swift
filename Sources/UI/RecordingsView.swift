@@ -63,7 +63,10 @@ struct RecordingsView: View {
             } message: { recording in
                 Text("\(recording.title). Its audio, captions, and details are removed from this device.")
             }
-            .onAppear(perform: reload)
+            .task {
+                await AudioRecordingCleanup.run()
+                reload()
+            }
         }
         #if os(macOS)
         .frame(minWidth: 480, minHeight: 420)
@@ -125,10 +128,14 @@ private struct RecordingDetailView: View {
     var body: some View {
         Form {
             if let recording {
-                Section("Label") {
+                Section {
                     TextField("For example, “VP on, kitchen”", text: $label)
                         .onSubmit(saveLabel)
                         .disabled(recording.isActive || recording.metadata == nil)
+                } header: {
+                    Text("Label")
+                } footer: {
+                    Text("Labeled recordings are kept until you delete them.")
                 }
                 Section("Details") {
                     ForEach(recording.detailRows, id: \.0) { name, value in
@@ -179,7 +186,7 @@ private struct RecordingDetailView: View {
     }
 
     private func load() {
-        recording = AudioRecordingLibrary.load().first { $0.folder == folder }
+        recording = AudioRecordingLibrary.load().first { $0.isFolder(folder) }
         label = recording?.metadata?.label ?? ""
     }
 
@@ -226,7 +233,7 @@ private struct RecordingDetailView: View {
 }
 
 extension SavedRecording {
-    @MainActor var isActive: Bool { folder == AudioRecordingStore.activeFolder }
+    @MainActor var isActive: Bool { isFolder(AudioRecordingStore.activeFolder) }
 
     private var startDate: Date? {
         metadata.flatMap { AudioRecordingMetadata.date(fromTimestamp: $0.startedAt) }
@@ -253,13 +260,25 @@ extension SavedRecording {
         if let active = metadata?.voiceProcessingActive {
             parts.append(active ? "Voice processing on" : "Voice processing off")
         }
+        parts.append(retentionText)
         return parts.joined(separator: " · ")
+    }
+
+    /// “Kept” for a labeled recording, otherwise when it will be deleted.
+    var retentionText: String {
+        guard let expiresAt = expiresAt(retention: RecordingRetention.load()) else { return "Kept" }
+        return "Deletes \(expiresAt.formatted(.relative(presentation: .named)))"
     }
 
     var detailRows: [(String, String)] {
         guard let metadata else { return [("Details", "recording.json is missing or unreadable")] }
         var rows: [(String, String)] = [
             ("Provider", providerName),
+            (
+                "Kept until",
+                expiresAt(retention: RecordingRetention.load())
+                    .map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "Deleted only by you (labeled)"
+            ),
             ("Started", startDate?.formatted(date: .abbreviated, time: .standard) ?? metadata.startedAt),
             ("Duration", metadata.endedAt == nil ? "Incomplete" : Self.durationText(metadata.durationSeconds)),
             ("Size", ByteCountFormatter.string(fromByteCount: sizeBytes, countStyle: .file)),

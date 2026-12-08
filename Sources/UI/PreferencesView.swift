@@ -22,6 +22,8 @@ public struct PreferencesView: View {
     private var recordingEnabled = AudioRecordingPreference.defaultEnabled
     @AppStorage(AudioRecordingPreference.bitExactStorageKey)
     private var recordingBitExact = AudioRecordingPreference.defaultBitExact
+    @AppStorage(RecordingRetention.storageKey)
+    private var recordingRetentionDays = RecordingRetention.defaultValue.rawValue
     @AppStorage(SonioxAudioEncoding.storageKey)
     private var sonioxAudioEncodingRaw = SonioxAudioEncoding.defaultValue.rawValue
     @AppStorage(SonioxOpusBitRate.storageKey)
@@ -119,6 +121,11 @@ public struct PreferencesView: View {
                 Toggle("Save session audio", isOn: $recordingEnabled)
                 Toggle("Bit-exact (about twice the size)", isOn: $recordingBitExact)
                     .disabled(!recordingEnabled)
+                Picker("Delete unlabeled recordings after", selection: $recordingRetentionDays) {
+                    ForEach(RecordingRetention.allCases) { retention in
+                        Text(retention.title).tag(retention.rawValue)
+                    }
+                }
                 Text(recordingFootnote)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -273,8 +280,9 @@ public struct PreferencesView: View {
         return """
             Saves each session's microphone audio, before any processing, with its live captions, \
             for replay and comparison. Recordings capture other people's speech and stay on this \
-            device until you share them. Find them in \(location). Takes effect the next time \
-            capture starts.
+            device until you share them. Unlabeled recordings are deleted automatically; add a \
+            label to keep one. Find them in \(location). Takes effect the next time capture \
+            starts.
             """
     }
 

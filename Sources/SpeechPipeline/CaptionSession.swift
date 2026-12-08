@@ -1051,6 +1051,7 @@ public final class CaptionSession {
     /// is logged and captions run without a recording.
     private func makeRecorderIfEnabled(mode: TranscriptionMode) async -> AudioRecordingWriter? {
         guard settings.recording.enabled else { return nil }
+        await AudioRecordingCleanup.run()
         let startedAt = Date.now
         let folder = AudioRecordingStore.directory.appending(
             path: AudioRecordingStore.folderName(startedAt: startedAt, provider: mode),

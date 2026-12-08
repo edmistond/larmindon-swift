@@ -18,6 +18,10 @@ struct LarmindonApp: App {
                 .task {
                     await session.diagnostics.activatePersistence()
                 }
+                // Deletes unlabeled session recordings past their retention (plan 04D).
+                .task {
+                    await AudioRecordingCleanup.run()
+                }
         }
         #if os(macOS)
         .commands {
