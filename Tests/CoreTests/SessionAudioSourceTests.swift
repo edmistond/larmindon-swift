@@ -26,7 +26,16 @@ final class SessionAudioSourceTests: XCTestCase {
         }
 
         func start() async throws { plainStartCalled = true }
-        func start(audioFrames: AsyncStream<CapturedAudioFrame>) async throws { receivedFrames = true }
+        private(set) var firstFrameArrived = false
+        func start(audioFrames: AsyncStream<CapturedAudioFrame>) async throws {
+            receivedFrames = true
+            Task { @MainActor [weak self] in
+                for await _ in audioFrames {
+                    self?.firstFrameArrived = true
+                    return
+                }
+            }
+        }
         func stop() async {}
     }
 
@@ -64,6 +73,9 @@ final class SessionAudioSourceTests: XCTestCase {
         await waitUntil { source.receivedFrames || session.lastError != nil }
         XCTAssertTrue(source.receivedFrames)
         XCTAssertFalse(source.plainStartCalled)
+        // The fake driver's buffer travels capture → processing stage → provider.
+        await waitUntil { source.firstFrameArrived }
+        XCTAssertTrue(source.firstFrameArrived)
         await session.stop()
     }
 

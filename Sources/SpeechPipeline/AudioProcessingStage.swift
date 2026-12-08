@@ -1,0 +1,133 @@
+import AVFAudio
+import Foundation
+
+/// One step of the app's own audio processing: a filter, gain control, a VAD labeler.
+///
+/// Owned by one `AudioProcessingStage` and called only from it, never from the real-time
+/// audio callback or the main actor. A stage is built for each Start, so a processor's
+/// state (filter memory, gain envelope) begins fresh with every session. A processor
+/// must cope with the capture format changing between buffers.
+protocol AudioFrameProcessor: AnyObject {
+    /// Stable name for diagnostics, such as `high_pass`.
+    var id: String { get }
+    /// Returns the processed buffer, which may be `buffer` itself, or nil to discard it.
+    func process(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer?
+}
+
+/// What processing a session runs, fixed at Start and recorded in diagnostics so any
+/// comparison between sessions knows what each one heard.
+struct AudioProcessingProfile: Equatable, Sendable {
+    /// Processor ids in the order they run. Empty means bypass.
+    let stageIDs: [String]
+    /// Apple voice processing, which runs in the OS before capture. Whether it was
+    /// actually applied is in `capture_started`.
+    let voiceProcessingRequested: Bool
+
+    var diagnosticFields: [String: String] {
+        [
+            "stages": stageIDs.isEmpty ? "bypass" : stageIDs.joined(separator: ","),
+            "voice_processing_requested": String(voiceProcessingRequested),
+        ]
+    }
+}
+
+/// Sits between `AudioCaptureSession` and the provider. Runs on its own actor, so
+/// processing never lands on the audio callback or the main actor.
+///
+/// The handoff to the provider is bounded: when the provider falls behind, the oldest
+/// frames are dropped and counted, as capture does. Lifecycle: the stage drains. When
+/// capture stops, its frame stream ends; the stage finishes its own stream, which ends
+/// the provider's loop, then records what it saw.
+actor AudioProcessingStage {
+    struct Statistics: Equatable, Sendable {
+        var framesIn = 0
+        var framesOut = 0
+        /// Discarded by a processor.
+        var discarded = 0
+        /// Lost because the provider fell behind.
+        var overflowed = 0
+        var maxProcessing: Duration = .zero
+        var totalProcessing: Duration = .zero
+        /// Worst time from capture to this stage, which shows a backlog upstream.
+        var maxInputAge: Duration = .zero
+    }
+
+    nonisolated let frames: AsyncStream<CapturedAudioFrame>
+    nonisolated let profile: AudioProcessingProfile
+    private let continuation: AsyncStream<CapturedAudioFrame>.Continuation
+    private let processors: [any AudioFrameProcessor]
+    private let diagnostics: DiagnosticRecorder
+    private var statistics = Statistics()
+
+    init(
+        voiceProcessingRequested: Bool,
+        bufferLimit: Int = 32,
+        diagnostics: DiagnosticRecorder = .shared,
+        makeProcessors: @Sendable () -> [any AudioFrameProcessor] = { [] }
+    ) {
+        let processors = makeProcessors()
+        self.processors = processors
+        profile = AudioProcessingProfile(
+            stageIDs: processors.map(\.id),
+            voiceProcessingRequested: voiceProcessingRequested
+        )
+        self.diagnostics = diagnostics
+        (frames, continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(bufferLimit))
+    }
+
+    /// Processes `input` until it ends, then finishes `frames`. Call once.
+    func run(input: AsyncStream<CapturedAudioFrame>) async {
+        await diagnostics.record(category: "audio", name: "processing_started", fields: profile.diagnosticFields)
+        for await frame in input {
+            process(frame)
+        }
+        continuation.finish()
+        await diagnostics.record(category: "audio", name: "processing_stopped", fields: diagnosticFields())
+    }
+
+    func currentStatistics() -> Statistics { statistics }
+
+    private func process(_ frame: CapturedAudioFrame) {
+        let started = ContinuousClock.now
+        statistics.framesIn += 1
+        statistics.maxInputAge = max(statistics.maxInputAge, started - frame.capturedAt)
+
+        var buffer: AVAudioPCMBuffer? = frame.buffer
+        for processor in processors {
+            guard let current = buffer else { break }
+            buffer = processor.process(current)
+        }
+
+        let elapsed = ContinuousClock.now - started
+        statistics.maxProcessing = max(statistics.maxProcessing, elapsed)
+        statistics.totalProcessing += elapsed
+
+        guard let buffer else {
+            statistics.discarded += 1
+            return
+        }
+        statistics.framesOut += 1
+        if case .dropped = continuation.yield(CapturedAudioFrame(buffer: buffer, capturedAt: frame.capturedAt)) {
+            statistics.overflowed += 1
+        }
+    }
+
+    private func diagnosticFields() -> [String: String] {
+        var fields = profile.diagnosticFields
+        fields["frames_in"] = String(statistics.framesIn)
+        fields["frames_out"] = String(statistics.framesOut)
+        fields["discarded"] = String(statistics.discarded)
+        fields["overflowed"] = String(statistics.overflowed)
+        fields["max_processing_us"] = String(Self.microseconds(statistics.maxProcessing))
+        fields["mean_processing_us"] = String(
+            statistics.framesIn == 0 ? 0 : Self.microseconds(statistics.totalProcessing) / statistics.framesIn
+        )
+        fields["max_input_age_ms"] = String(Self.microseconds(statistics.maxInputAge) / 1_000)
+        return fields
+    }
+
+    private static func microseconds(_ duration: Duration) -> Int {
+        let (seconds, attoseconds) = duration.components
+        return Int(seconds) * 1_000_000 + Int(attoseconds / 1_000_000_000_000)
+    }
+}

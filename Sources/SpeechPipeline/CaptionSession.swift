@@ -68,6 +68,9 @@ public final class CaptionSession {
     private var localStopTask: Task<Void, Never>?
     private var activeSource: TranscriptionSource?
     private var activeCapture: AudioCaptureSession?
+    /// Runs the processing stage between capture and the provider. It drains on its own
+    /// when capture stops, so teardown only drops the reference.
+    private var processingTask: Task<Void, Never>?
     private var resultTask: Task<Void, Never>?
     private var levelTask: Task<Void, Never>?
     private var captureLevelTask: Task<Void, Never>?
@@ -540,6 +543,7 @@ public final class CaptionSession {
         let source = activeSource
         activeCapture = nil
         activeSource = nil
+        processingTask = nil
         await CaptionSessionTeardown.stopLocalResources(capture: capture, source: source) {
             routeManager.releaseAudioSession()
         }
@@ -1002,7 +1006,12 @@ public final class CaptionSession {
                 self.receiveAudioLevels(snapshot)
             }
         }
-        try await audioSource.start(audioFrames: capture.frames)
+        let processing = AudioProcessingStage(
+            voiceProcessingRequested: requestedVoiceProcessingEnabled,
+            diagnostics: diagnostics
+        )
+        processingTask = Task { await processing.run(input: capture.frames) }
+        try await audioSource.start(audioFrames: processing.frames)
         guard generation == transitionGeneration, !Task.isCancelled else {
             await audioSource.stop()
             return false
