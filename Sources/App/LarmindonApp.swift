@@ -1,5 +1,6 @@
 import LarmindonKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 #if os(macOS)
 import AppKit
@@ -49,6 +50,11 @@ private struct TranscriptCommands: Commands {
     let session: CaptionSession
 
     var body: some Commands {
+        CommandGroup(after: .newItem) {
+            Button("Replay Recording…") { chooseRecordingToReplay() }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(!session.canStartIfIdle)
+        }
         CommandGroup(after: .pasteboard) {
             Divider()
 
@@ -58,6 +64,30 @@ private struct TranscriptCommands: Commands {
                 pasteboard.setString(session.store.fullTranscript, forType: .string)
             }
             .disabled(session.store.isEmpty)
+        }
+    }
+
+    /// A recording folder, or the zip an iPhone shares, played through the provider
+    /// selected in Settings, with the current settings (plan 04D).
+    @MainActor
+    private func chooseRecordingToReplay() {
+        let panel = NSOpenPanel()
+        panel.title = "Replay Recording"
+        panel.message = "Choose a recording folder, or the .zip shared from an iPhone."
+        panel.prompt = "Replay"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.allowedContentTypes = [.zip, .folder]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let folder = try ReplayArchive.recordingFolder(for: url)
+            try session.startReplay(of: folder, settings: .load())
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Couldn’t replay the recording"
+            alert.informativeText = error.localizedDescription
+            alert.runModal()
         }
     }
 }

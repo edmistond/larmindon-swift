@@ -21,13 +21,21 @@ struct AudioProcessingProfile: Equatable, Sendable {
     /// Processor ids in the order they run. Empty means bypass.
     let stageIDs: [String]
     /// Apple voice processing, which runs in the OS before capture. Whether it was
-    /// actually applied is in `capture_started`.
+    /// actually applied is in `capture_started`. For a replay, whether it is in the audio.
     let voiceProcessingRequested: Bool
+    /// The input type the audio came from (`CarAudio`, `MicrophoneBuiltIn`, …). Stage
+    /// settings may one day be chosen by it (plan 04E); for a replay it is the recorded
+    /// input, not the Mac's.
+    var inputKind = "unknown"
+    /// `live` or `replay`.
+    var source = "live"
 
     var diagnosticFields: [String: String] {
         [
             "stages": stageIDs.isEmpty ? "bypass" : stageIDs.joined(separator: ","),
             "voice_processing_requested": String(voiceProcessingRequested),
+            "input_kind": inputKind,
+            "source": source,
         ]
     }
 }
@@ -71,6 +79,8 @@ actor AudioProcessingStage {
 
     init(
         voiceProcessingRequested: Bool,
+        inputKind: String = "unknown",
+        source: String = "live",
         bufferLimit: Int = 32,
         tapsInput: Bool = false,
         tapBufferLimit: Int = 256,
@@ -81,7 +91,9 @@ actor AudioProcessingStage {
         self.processors = processors
         profile = AudioProcessingProfile(
             stageIDs: processors.map(\.id),
-            voiceProcessingRequested: voiceProcessingRequested
+            voiceProcessingRequested: voiceProcessingRequested,
+            inputKind: inputKind,
+            source: source
         )
         self.diagnostics = diagnostics
         (frames, continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(bufferLimit))

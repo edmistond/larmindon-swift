@@ -110,6 +110,11 @@ struct CaptureStatusLabel: View {
     var body: some View {
         let status = session.captureStatus
         HStack(spacing: 6) {
+            if session.replayingRecordingName != nil {
+                Image(systemName: "play.circle")
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Replaying a recording")
+            }
             if session.isRecording {
                 // Static on purpose: no pulsing, to keep redraws (and battery) down.
                 Image(systemName: "record.circle")
@@ -134,6 +139,9 @@ struct CaptureStatusLabel: View {
             if session.isReconnecting { return "Reconnecting · \(mode)" }
             guard let activeMode = session.activeMode else {
                 return status == .starting ? "Starting · \(mode)" : "Switching to \(mode)…"
+            }
+            if let replay = session.replayingRecordingName {
+                return "Replaying “\(replay)” · \(activeMode.title)"
             }
             return "\(status.title) · \(activeMode.title)"
         }

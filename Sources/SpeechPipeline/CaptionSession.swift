@@ -71,6 +71,15 @@ public final class CaptionSession {
     /// Runs the processing stage between capture and the provider. It drains on its own
     /// when capture stops, so teardown only drops the reference.
     private var processingTask: Task<Void, Never>?
+    /// The recording being played back instead of a microphone (plan 04D), if any.
+    public private(set) var replayingRecordingName: String?
+    private var activeReplay: ReplayRequest?
+    private var replayRunFolder: URL?
+    private var replayRun: ReplayRunMetadata?
+    private var replayEndReason: String?
+    /// Test seam: replay paces to real time unless a test asks otherwise.
+    @ObservationIgnored
+    var replayPace: RecordingReplayDriver.Pace = .realTime
     /// True while this session's audio is being saved (plan 04D). The main screen shows it.
     public private(set) var isRecording = false
     private var captionLog: RecordingCaptionLog?
@@ -273,6 +282,21 @@ public final class CaptionSession {
     /// Starts, or restarts, with `settings`. The values are captured now; later changes to
     /// preferences apply at the next Start.
     public func start(kind: TranscriptionSourceKind? = nil, settings: SessionSettings) {
+        beginStart(kind: kind, settings: settings, replay: nil)
+    }
+
+    /// Plays a saved recording through the live pipeline in place of the microphone: the
+    /// processing stage and the selected provider run exactly as they do live. Each run
+    /// writes its captions and settings to `<recording>/replays/` for scoring. A replay is
+    /// never itself recorded. It stops on its own at the end of the recording.
+    public func startReplay(of folder: URL, settings: SessionSettings) throws {
+        let request = try ReplayRequest(folder: folder)
+        var settings = settings
+        settings.recording.enabled = false
+        beginStart(kind: .live, settings: settings, replay: request)
+    }
+
+    private func beginStart(kind: TranscriptionSourceKind?, settings: SessionSettings, replay: ReplayRequest?) {
         let sourceKind = kind ?? selectedSourceKind
         let requestedMode = settings.provider
         selectedSourceKind = sourceKind
@@ -294,7 +318,8 @@ public final class CaptionSession {
             await performStart(
                 sourceKind: sourceKind,
                 mode: requestedMode,
-                generation: generation
+                generation: generation,
+                replay: replay
             )
         }
     }
@@ -303,7 +328,8 @@ public final class CaptionSession {
         sourceKind: TranscriptionSourceKind,
         mode: TranscriptionMode,
         generation: Int,
-        preserveRunningState: Bool = false
+        preserveRunningState: Bool = false,
+        replay: ReplayRequest? = nil
     ) async {
         // Recorded before the teardown rather than after it. `stopActive` can take seconds,
         // and if a provider teardown stalls this is the only evidence that Start was pressed
@@ -325,6 +351,8 @@ public final class CaptionSession {
         guard generation == transitionGeneration, !Task.isCancelled else {
             return
         }
+        activeReplay = replay
+        replayingRecordingName = replay?.name
 
         do {
             let source = try makeSource(kind: sourceKind, mode: mode)
@@ -369,16 +397,8 @@ public final class CaptionSession {
                 }
             }
 
-            if sourceKind == .live {
-                adoptMicrophoneConfigurationForCurrentInput()
-                try await routeManager.configureForCapture(
-                    configuration: microphoneConfiguration,
-                    voiceProcessingEnabled: requestedVoiceProcessingEnabled
-                )
-                guard generation == transitionGeneration, !Task.isCancelled else { return }
-                activeInputDeviceID = routeManager.preferredInputDeviceID
-                routeManager.refresh()
-                await recordCurrentAudioRoute(reason: "capture_start")
+            if sourceKind == .live, replay == nil {
+                guard try await prepareLiveCaptureRoute(generation: generation) else { return }
             }
 
             guard generation == transitionGeneration, !Task.isCancelled else { return }
@@ -551,6 +571,7 @@ public final class CaptionSession {
         captionLog = nil
         if isRecording { AudioRecordingStore.activeFolder = nil }
         isRecording = false
+        if activeReplay != nil { finishReplayRun() }
         await CaptionSessionTeardown.stopLocalResources(capture: capture, source: source) {
             routeManager.releaseAudioSession()
         }
@@ -986,6 +1007,21 @@ public final class CaptionSession {
         }
     }
 
+    /// Points the audio route at the selected input. Returns false when a newer transition
+    /// superseded this one. Replay skips it: no microphone is involved.
+    private func prepareLiveCaptureRoute(generation: Int) async throws -> Bool {
+        adoptMicrophoneConfigurationForCurrentInput()
+        try await routeManager.configureForCapture(
+            configuration: microphoneConfiguration,
+            voiceProcessingEnabled: requestedVoiceProcessingEnabled
+        )
+        guard generation == transitionGeneration, !Task.isCancelled else { return false }
+        activeInputDeviceID = routeManager.preferredInputDeviceID
+        routeManager.refresh()
+        await recordCurrentAudioRoute(reason: "capture_start")
+        return true
+    }
+
     /// Starts an audio-consuming provider on a new `AudioCaptureSession`. The provider gets
     /// the frame stream before capture starts, so no audio is missed. Returns false when a
     /// newer transition superseded this one; the provider has been stopped in that case.
@@ -1000,7 +1036,8 @@ public final class CaptionSession {
             )
         }
         let capture =
-            captureFactory?(mode)
+            replayCapture(mode: mode, generation: generation)
+            ?? captureFactory?(mode)
             ?? AudioCaptureSession(
                 inputDeviceID: routeManager.preferredInputDeviceID,
                 bufferFrameCount: audioBufferFrameCount,
@@ -1017,10 +1054,15 @@ public final class CaptionSession {
         }
         let recorder = await makeRecorderIfEnabled(mode: mode)
         let processing = AudioProcessingStage(
-            voiceProcessingRequested: requestedVoiceProcessingEnabled,
+            voiceProcessingRequested: activeReplay?.voiceProcessingInAudio ?? requestedVoiceProcessingEnabled,
+            inputKind: activeReplay?.inputKind ?? routeManager.currentRouteInputs.first?.kind ?? "unknown",
+            source: activeReplay == nil ? "live" : "replay",
             tapsInput: recorder != nil,
             diagnostics: diagnostics
         )
+        if let replay = activeReplay {
+            beginReplayRun(replay, mode: mode, processing: processing.profile)
+        }
         processingTask = Task { await processing.run(input: capture.frames) }
         if let recorder, let tap = processing.inputTap {
             // Finishes on its own: capture stop ends the stage, which ends the tap.
@@ -1090,6 +1132,89 @@ public final class CaptionSession {
             )
             return nil
         }
+    }
+
+    /// A capture that plays the active replay's recording instead of opening an input.
+    private func replayCapture(mode: TranscriptionMode, generation: Int) -> AudioCaptureSession? {
+        guard let replay = activeReplay else { return nil }
+        let driver = RecordingReplayDriver(request: replay, pace: replayPace) { [weak self] in
+            self?.replayFinished(generation: generation)
+        }
+        return AudioCaptureSession(
+            driver: driver,
+            levelReporter: mode.levelMeter.makeReporter(),
+            diagnostics: diagnostics
+        )
+    }
+
+    /// Creates this run's output folder and starts its caption log.
+    private func beginReplayRun(_ replay: ReplayRequest, mode: TranscriptionMode, processing: AudioProcessingProfile) {
+        let startedAt = Date.now
+        let folder = replay.folder.appending(path: "replays", directoryHint: .isDirectory).appending(
+            path: AudioRecordingStore.folderName(startedAt: startedAt, provider: mode),
+            directoryHint: .isDirectory
+        )
+        let info = Bundle.main.infoDictionary ?? [:]
+        let run = ReplayRunMetadata(
+            recording: replay.name,
+            startedAt: AudioRecordingMetadata.timestamp(startedAt),
+            provider: mode.diagnosticProviderID,
+            providerSettings: replayProviderSettings(mode: mode),
+            processing: processing.diagnosticFields,
+            appVersion: info["CFBundleShortVersionString"] as? String ?? "unknown",
+            appBuild: info["CFBundleVersion"] as? String ?? "unknown",
+            device: DiagnosticRecorder.deviceClass,
+            operatingSystem: ProcessInfo.processInfo.operatingSystemVersionString
+        )
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try ReplayRunMetadata.write(run, to: folder)
+            replayRunFolder = folder
+            replayRun = run
+            captionLog = RecordingCaptionLog(folder: folder, startedAt: .now)
+        } catch {
+            Task { [diagnostics] in
+                await diagnostics.record(
+                    category: "error", name: "replay_output_failed", fields: ["message": error.localizedDescription])
+            }
+        }
+    }
+
+    /// The provider settings a replay ran with, so runs can be compared and reproduced.
+    private func replayProviderSettings(mode: TranscriptionMode) -> [String: String] {
+        switch mode {
+        case .appleSpeech:
+            return [
+                "vad_sensitivity": settings.appleSpeech.vadSensitivity.rawValue,
+                "profanity_filter": String(settings.appleSpeech.profanityFilterEnabled),
+            ]
+        case .soniox:
+            return [
+                "audio_encoding": settings.soniox.audioEncoding.rawValue,
+                "opus_bit_rate": String(settings.soniox.opusBitRate.rawValue),
+                "flac_sample_rate": String(settings.soniox.flacSampleRate.rawValue),
+            ]
+        }
+    }
+
+    private func replayFinished(generation: Int) {
+        guard generation == transitionGeneration, activeReplay != nil else { return }
+        replayEndReason = "completed"
+        Task { [weak self] in await self?.stop() }
+    }
+
+    /// Closes the run's output: final metadata, after the caption log took what was left.
+    private func finishReplayRun() {
+        if var run = replayRun, let folder = replayRunFolder {
+            run.endedAt = AudioRecordingMetadata.timestamp(.now)
+            run.endReason = replayEndReason ?? "stopped"
+            try? ReplayRunMetadata.write(run, to: folder)
+        }
+        replayRun = nil
+        replayRunFolder = nil
+        replayEndReason = nil
+        activeReplay = nil
+        replayingRecordingName = nil
     }
 
     private func recordingMicrophoneFields() -> [String: String] {
@@ -1354,7 +1479,8 @@ public final class CaptionSession {
 
     #if os(macOS)
     private func handleAudioInputAvailabilityChange(_ change: AudioInputAvailabilityChange) {
-        guard store.isRunning, selectedSourceKind == .live else { return }
+        // A replay reads a file; the Mac's own inputs coming and going don't affect it.
+        guard store.isRunning, selectedSourceKind == .live, activeReplay == nil else { return }
 
         audioRouteRecoveryTask?.cancel()
         audioRouteRecoveryTask = Task { @MainActor [weak self] in
