@@ -588,6 +588,31 @@
           </ul>
           <p class="acceptance"><strong>Acceptance:</strong> for one recording, a table of runs (live, and each replay setting) with WER and speaker agreement against the reference, reproducible from the files on disk.</p>
         </article>
+        <article class="work" id="task-4g">
+          <span class="work-id">04G · Spike: a FluidAudio provider (Cohere Transcribe 2 Nano) · Added 8 December 2026</span>
+          <h3>Try a third recognizer, on its own branch, Mac first.</h3>
+          <p>Goal: find out whether an on-device model other than Apple's does better on David's audio, especially CarPlay (see 04E). A spike, not a ship: branch off <code>audio-pipeline-prep</code>, keep it out of the shipped provider list until replay scores justify it.</p>
+          <h4>Verify first (not yet checked)</h4>
+          <ul>
+            <li>That FluidAudio (<code>FluidInference/FluidAudio</code>) ships Cohere Transcribe 2 models, which sizes, and whether they run on the ANE (Apple Neural Engine). Released 7 December 2026; Hugging Face: <code>CohereLabs/cohere-transcribe-2.0</code> (4.32 GB) and <code>-nano</code> (933 MB, about 450M parameters). Full size is unrealistic on iPhone; target Nano.</li>
+            <li>What FluidAudio includes besides recognition. Believed, unverified: Silero VAD (voice activity detection), speaker diarization, TTS, and resampling to 16 kHz mono; <strong>no</strong> AGC, echo cancellation, noise suppression, or filtering. Those stay in our processing stage (04E), which runs in front of every provider.</li>
+            <li>Its streaming models (Parakeet variants), for the two-pass option below.</li>
+          </ul>
+          <h4>Approach: the growing-clip trick</h4>
+          <p>From <a href="https://simonwillison.net/2026/Dec/7/transcribe-2/">Simon Willison's post</a> (code: <code>simonw/cohere-transcribe-ui</code>, not yet read; it holds the exact parameters): Cohere Transcribe is batch-only, so transcribe from the last commit point to the latest pause, re-transcribe as the clip grows, cap it (20 s in the post). Earlier words may be revised.</p>
+          <ul>
+            <li><strong>Fits the caption model as is.</strong> The growing clip is volatile text; commit at a longer pause or the cap is finalization. <code>CaptionStore</code> already handles both.</li>
+            <li><strong>Fits the provider seam.</strong> A new <code>TranscriptionMode</code> case adopting <code>SessionAudioTranscriptionSource</code> gets shared capture, the processing stage, recording, and replay. Use capability properties, never case comparisons; never change existing stored raw values.</li>
+            <li><strong>Compute is the risk.</strong> Re-running a 20 s clip at every 1 s pause processes about 210 s per 20 s of speech (about 10× real time): battery matters (see the battery memory). Re-run on a 1–2 s timer rather than every pause, cap at about 8–10 s, commit and reset at each longer pause: roughly 3–5×. Log inference time per run so the cost is measured.</li>
+            <li><strong>Gate with VAD.</strong> Batch models invent text in silence and noise. Use FluidAudio's VAD; it can also drive the level meter (<code>.speechActivity</code>).</li>
+            <li><strong>Latency:</strong> expect 1–2 s behind speech at best, slower than Soniox.</li>
+            <li><strong>No speaker labels</strong> from the model. Diarization is a separate, later project.</li>
+            <li><strong>Two-pass option, later:</strong> a streaming model for volatile text, Cohere once per phrase for final text.</li>
+          </ul>
+          <h4>Audio processing alternative for 04E</h4>
+          <p>WebRTC's audio processing module (BSD) bundles echo cancellation, AGC, noise suppression, and a high-pass filter tuned for speech: a C++ dependency that could replace writing AGC and noise suppression ourselves. Echo cancellation needs the playback signal as reference and matters only when the device plays audio into the room; the car already cancels its own.</p>
+          <p class="acceptance"><strong>Acceptance:</strong> on the Mac, replay one recording through Apple, Soniox, and the Fluid provider; captions appear with volatile then final text; inference time and real-time factor are logged; findings and a go/no-go for iPhone written back here.</p>
+        </article>
         <div class="callout warm"><p><strong>Exit condition for this phase:</strong> one capture path, a verified bypass stage in front of every provider, and record/replay. Improved recognition in noise is what 04E experiments measure, not an acceptance claim for the refactor.</p></div>
       </section>
 
