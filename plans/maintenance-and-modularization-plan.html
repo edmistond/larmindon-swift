@@ -306,9 +306,9 @@
       <section class="phase" id="phase-2" aria-labelledby="phase-2-title">
         <div class="phase-head"><span class="phase-number">Phase 02</span><span class="tag">Implemented · 18 September 2026</span></div>
         <h2 id="phase-2-title">Protect lifecycle boundaries.</h2>
-        <p class="dependency">Prerequisites: reuse the Phase 01 checks as they become available. These tasks can proceed independently of formatting.</p>
+        <p class="dependency">All three tasks implemented 18 September 2026. In each task below, the first paragraph records what was done; the rest is the original proposal, kept for reference. Open: physical capture, Apple recognition, and live Soniox checks on target hardware, partly covered informally by later device testing.</p>
         <article class="work" id="task-2a">
-          <span class="work-id">02A · Capture failure seam</span>
+          <span class="work-id">02A · Capture failure seam · Implemented (<code>ba3c11f</code>)</span>
           <h3>Test cleanup after partial startup.</h3>
           <p class="evidence"><strong>Implemented:</strong> a capture driver and permission seam exercise startup without opening a microphone. Cleanup follows resource ownership, cancels pending startup, and runs once. The regression first failed with zero resource releases, then passed with the fix (<code>ba3c11f</code>). Tests also cover local teardown before route release and replacement isolation.</p>
           <p>Introduce the smallest injectable capture-driver boundary needed to simulate acquiring a tap or direct-capture resource and then failing to start. Keep engine-specific behavior in the production implementation.</p>
@@ -317,7 +317,7 @@
           <p class="evidence">Evidence: <a href="../Sources/SpeechPipeline/AudioCaptureSession.swift">AudioCaptureSession.swift</a>, lines 114–132 and 185–203; <a href="../Tests/CoreTests/CaptionSessionRestartTests.swift">existing restart tests</a>.</p>
         </article>
         <article class="work" id="task-2b">
-          <span class="work-id">02B · Failure and delivery contracts</span>
+          <span class="work-id">02B · Failure and delivery contracts · Implemented (<code>f1fbfcb</code>, <code>4d7f3bc</code>, <code>b37f20a</code>)</span>
           <h3>Characterize behavior before changing it.</h3>
           <p class="evidence"><strong>Implemented:</strong> Apple transcriber/analyzer errors now emit one terminal <code>.failure</code>, never spoken text; intentional cancellation stays silent (<code>f1fbfcb</code>). Soniox keeps its 64-event bound and permits replacement of partial previews. If a finalized event is evicted, it closes delivery with an explicit error and retires the connection. This overflow policy is recorded in Blinken. Every SQLite read loop now checks step results; a real integer-overflow query proves that failure after a successful row throws.</p>
           <p>At audit time, the Apple source emitted some runtime errors as volatile caption text; Soniox emitted <code>.failure</code>, which the session treats as an error. Define the intended common contract and test it. Changing the Apple path to stop on failure is an intentional behavior fix, not a mechanical extraction; keep it in its own change.</p>
@@ -327,7 +327,7 @@
           <p class="evidence">Evidence: <a href="../Sources/SpeechPipeline/LiveSpeechAnalyzerTranscriptionSource.swift">Apple source</a>, lines 225–227 and 272–277; <a href="../Sources/SpeechPipeline/SonioxTranscriptionSource.swift">Soniox source</a>, lines 50–55; <a href="../Sources/Debug/DiagnosticStore.swift">DiagnosticStore.swift</a>, lines 409–420.</p>
         </article>
         <article class="work" id="task-2c">
-          <span class="work-id">02C · Controlled time and transport failures</span>
+          <span class="work-id">02C · Controlled time and transport failures · Implemented (<code>b37f20a</code>)</span>
           <h3>Make asynchronous tests deliberate.</h3>
           <p class="evidence"><strong>Implemented:</strong> injected monotonic delays and controlled continuations replace multi-second watchdog waits. Tests cover startup cancellation, recovery backoff, explicit Stop during backoff, mid-stream closure, send failure, missing finish acknowledgement, and retired-provider events. The concrete URLSession transport has a small connection-driver seam plus delegate-bridge tests. Connection identity guards prevent old callbacks and operations from changing a replacement connection.</p>
           <p>Inject a clock or narrow scheduling dependency into watchdogs and recovery. Several original tests waited for the production three-second timeout. Advance test time explicitly and use controlled continuations for lifecycle milestones.</p>
