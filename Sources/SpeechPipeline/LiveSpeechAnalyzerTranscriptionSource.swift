@@ -523,12 +523,12 @@ struct AudioTapSink: @unchecked Sendable {
         // One measurement pass serves both the meter and telemetry; this runs on the
         // real-time audio thread, so the buffer is walked once.
         let measurement = AudioLevelMeter.measure(from: buffer)
-        levelContinuation.yield(
-            audioState.updateRawLevel(
-                AudioLevelMeter.displayLevel(for: measurement),
-                observedCallbackFrameLength: Int(buffer.frameLength)
-            )
-        )
+        if let snapshot = audioState.updateRawLevel(
+            AudioLevelMeter.displayLevel(for: measurement),
+            observedCallbackFrameLength: Int(buffer.frameLength)
+        ) {
+            levelContinuation.yield(snapshot)
+        }
 
         let frameCount = Int(buffer.frameLength)
         guard let copiedBuffer = buffer.copyPCMBuffer() else {
@@ -585,33 +585,78 @@ extension VADSensitivity {
     }
 }
 
+/// The on-device level meter's state, shared by the audio tap and the transcriber task.
+///
+/// The tap calls `updateRawLevel` once per audio callback, about 62 times a second at 768
+/// frames. Every snapshot it returns wakes the main actor, which only needs a few a second
+/// for a meter and a status tracker whose thresholds are in seconds. So a snapshot is
+/// returned immediately when speech state or callback size changes, and otherwise at most
+/// once per `updateInterval`. Smoothing still runs on every callback, so the meter rises
+/// and decays at the same speed as before; only how often it is reported changes.
 final class LiveAudioState: @unchecked Sendable {
     private static let speechActivityHoldDuration: TimeInterval = 1.2
+    static let defaultUpdateInterval: TimeInterval = 0.05
 
     private let lock = NSLock()
+    private let updateInterval: TimeInterval
     private var rawInputLevel = 0.0
     private var processedInputLevel = 0.0
-    private var speechActivityExpiresAt: Date?
+    private var speechActivityExpiresAt: TimeInterval?
     private var observedCallbackFrameLength: Int?
+    private var lastPublishedAt: TimeInterval?
+    private var lastPublishedSpeechDetected: Bool?
+    private var lastPublishedFrameLength: Int?
 
-    func updateRawLevel(_ rawLevel: Double, observedCallbackFrameLength: Int) -> AudioLevelSnapshot {
+    init(updateInterval: TimeInterval = defaultUpdateInterval) {
+        self.updateInterval = max(0, updateInterval)
+    }
+
+    /// Returns a snapshot to publish, or nil when this callback's change is not worth a
+    /// main-actor wakeup.
+    func updateRawLevel(
+        _ rawLevel: Double,
+        observedCallbackFrameLength: Int,
+        at now: TimeInterval = ProcessInfo.processInfo.systemUptime
+    ) -> AudioLevelSnapshot? {
         lock.lock()
         defer { lock.unlock() }
 
         rawInputLevel = AudioLevelMeter.smooth(previous: rawInputLevel, next: rawLevel)
         self.observedCallbackFrameLength = observedCallbackFrameLength
-        return makeSnapshot(now: Date())
+        let snapshot = makeSnapshot(now: now)
+
+        let stateChanged =
+            snapshot.speechDetected != lastPublishedSpeechDetected
+            || observedCallbackFrameLength != lastPublishedFrameLength
+        if !stateChanged, let lastPublishedAt {
+            let elapsed = now - lastPublishedAt
+            guard elapsed < 0 || elapsed >= updateInterval else { return nil }
+        }
+        markPublished(snapshot, at: now)
+        return snapshot
     }
 
-    func updateSpeechActivity() -> AudioLevelSnapshot {
+    /// Always returns a snapshot: a recognized result is a speech-state event, and results
+    /// arrive far less often than audio callbacks.
+    func updateSpeechActivity(
+        at now: TimeInterval = ProcessInfo.processInfo.systemUptime
+    ) -> AudioLevelSnapshot {
         lock.lock()
         defer { lock.unlock() }
 
-        speechActivityExpiresAt = Date().addingTimeInterval(Self.speechActivityHoldDuration)
-        return makeSnapshot(now: Date())
+        speechActivityExpiresAt = now + Self.speechActivityHoldDuration
+        let snapshot = makeSnapshot(now: now)
+        markPublished(snapshot, at: now)
+        return snapshot
     }
 
-    private func makeSnapshot(now: Date) -> AudioLevelSnapshot {
+    private func markPublished(_ snapshot: AudioLevelSnapshot, at now: TimeInterval) {
+        lastPublishedAt = now
+        lastPublishedSpeechDetected = snapshot.speechDetected
+        lastPublishedFrameLength = snapshot.observedCallbackFrameLength
+    }
+
+    private func makeSnapshot(now: TimeInterval) -> AudioLevelSnapshot {
         let speechDetected = isSpeechActive(now: now)
         let nextProcessedLevel = speechDetected ? rawInputLevel : 0
         processedInputLevel = AudioLevelMeter.smooth(previous: processedInputLevel, next: nextProcessedLevel)
@@ -620,17 +665,13 @@ final class LiveAudioState: @unchecked Sendable {
             rawInputLevel: rawInputLevel,
             processedInputLevel: processedInputLevel,
             speechDetected: speechDetected,
-            vadState: vadState(now: now),
+            vadState: speechDetected ? "Speech recognized" : "No speech",
             observedCallbackFrameLength: observedCallbackFrameLength
         )
     }
 
-    private func isSpeechActive(now: Date) -> Bool {
+    private func isSpeechActive(now: TimeInterval) -> Bool {
         speechActivityExpiresAt.map { now < $0 } == true
-    }
-
-    private func vadState(now: Date) -> String {
-        isSpeechActive(now: now) ? "Speech recognized" : "No speech"
     }
 }
 
