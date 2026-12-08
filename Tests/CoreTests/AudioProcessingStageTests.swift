@@ -93,6 +93,33 @@ final class AudioProcessingStageTests: XCTestCase {
         XCTAssertEqual(statistics.framesOut, 0)
     }
 
+    func testRecordingTapGetsTheUnprocessedInput() async {
+        let stage = AudioProcessingStage(
+            voiceProcessingRequested: false,
+            tapsInput: true,
+            diagnostics: DiagnosticRecorder(capacity: 100),
+            makeProcessors: { [Scale("double") { $0 * 2 }] }
+        )
+        await stage.run(input: input([frame(3)]))
+        let processed = await collect(stage.frames)
+        let recorded = await collect(stage.inputTap!)
+        XCTAssertEqual(processed.first?.buffer.floatChannelData?[0][0], 6)
+        XCTAssertEqual(recorded.first?.buffer.floatChannelData?[0][0], 3, "recording is taken before processing")
+    }
+
+    func testRecordingTapSharesTheBufferWhenBypassing() async {
+        let sent = frame(1)
+        let stage = AudioProcessingStage(
+            voiceProcessingRequested: false,
+            tapsInput: true,
+            diagnostics: DiagnosticRecorder(capacity: 100)
+        )
+        await stage.run(input: input([sent]))
+        let recorded = await collect(stage.inputTap!)
+        XCTAssertTrue(recorded.first?.buffer === sent.buffer)
+        XCTAssertNil(self.stage().inputTap, "no tap unless recording")
+    }
+
     func testASlowProviderLosesTheOldestFramesAndTheLossIsCounted() async {
         let sent = (0..<5).map { frame(Float($0)) }
         let stage = stage(bufferLimit: 2)

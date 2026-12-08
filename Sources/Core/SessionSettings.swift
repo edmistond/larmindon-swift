@@ -13,17 +13,20 @@ public struct SessionSettings: Equatable, Sendable {
     public var capture: CaptureSettings
     public var appleSpeech: AppleSpeechSettings
     public var soniox: SonioxSettings
+    public var recording: RecordingSettings
 
     public init(
         provider: TranscriptionMode = TranscriptionPreference.defaultMode,
         capture: CaptureSettings = CaptureSettings(),
         appleSpeech: AppleSpeechSettings = AppleSpeechSettings(),
-        soniox: SonioxSettings = SonioxSettings()
+        soniox: SonioxSettings = SonioxSettings(),
+        recording: RecordingSettings = RecordingSettings()
     ) {
         self.provider = provider
         self.capture = capture
         self.appleSpeech = appleSpeech
         self.soniox = soniox
+        self.recording = recording
     }
 
     /// Reads the stored preferences. A missing or unreadable value resolves to the same
@@ -53,8 +56,28 @@ public struct SessionSettings: Equatable, Sendable {
                 flacSampleRate: stored.int(SonioxFLACSampleRate.storageKey)
                     .flatMap(SonioxFLACSampleRate.init(rawValue:))
                     ?? SonioxFLACSampleRate.defaultValue
+            ),
+            recording: RecordingSettings(
+                enabled: stored.bool(AudioRecordingPreference.enabledStorageKey)
+                    ?? AudioRecordingPreference.defaultEnabled,
+                bitExact: stored.bool(AudioRecordingPreference.bitExactStorageKey)
+                    ?? AudioRecordingPreference.defaultBitExact
             )
         )
+    }
+}
+
+/// Whether each session's captured audio is saved for replay (plan 04D).
+public struct RecordingSettings: Equatable, Sendable {
+    public var enabled: Bool
+    public var bitExact: Bool
+
+    public init(
+        enabled: Bool = AudioRecordingPreference.defaultEnabled,
+        bitExact: Bool = AudioRecordingPreference.defaultBitExact
+    ) {
+        self.enabled = enabled
+        self.bitExact = bitExact
     }
 }
 

@@ -71,6 +71,9 @@ public final class CaptionSession {
     /// Runs the processing stage between capture and the provider. It drains on its own
     /// when capture stops, so teardown only drops the reference.
     private var processingTask: Task<Void, Never>?
+    /// True while this session's audio is being saved (plan 04D). The main screen shows it.
+    public private(set) var isRecording = false
+    private var captionLog: RecordingCaptionLog?
     private var resultTask: Task<Void, Never>?
     private var levelTask: Task<Void, Never>?
     private var captureLevelTask: Task<Void, Never>?
@@ -544,6 +547,8 @@ public final class CaptionSession {
         activeCapture = nil
         activeSource = nil
         processingTask = nil
+        captionLog = nil
+        isRecording = false
         await CaptionSessionTeardown.stopLocalResources(capture: capture, source: source) {
             routeManager.releaseAudioSession()
         }
@@ -820,11 +825,13 @@ public final class CaptionSession {
             store.replaceVolatile(text)
         case .finalized(let text):
             store.appendFinalized(text)
+            captionLog?.append(text)
         case .volatileSegments(let segments):
             lastVolatileResult = segments.map(\.text).joined(separator: "\n")
             store.replaceVolatile(segments)
         case .finalizedSegments(let segments):
             store.appendFinalized(segments)
+            captionLog?.append(segments)
         case .failure(let message):
             isReconnecting = false
             notice = SessionNotice(.error, message)
@@ -1006,11 +1013,23 @@ public final class CaptionSession {
                 self.receiveAudioLevels(snapshot)
             }
         }
+        let recorder = await makeRecorderIfEnabled(mode: mode)
         let processing = AudioProcessingStage(
             voiceProcessingRequested: requestedVoiceProcessingEnabled,
+            tapsInput: recorder != nil,
             diagnostics: diagnostics
         )
         processingTask = Task { await processing.run(input: capture.frames) }
+        if let recorder, let tap = processing.inputTap {
+            // Finishes on its own: capture stop ends the stage, which ends the tap.
+            Task { [processing] in
+                await recorder.run(frames: tap)
+                let statistics = await processing.currentStatistics()
+                await recorder.finish(framesLost: statistics.tapOverflowed + statistics.tapCopyFailures)
+            }
+            captionLog = RecordingCaptionLog(folder: recorder.folder, startedAt: .now)
+            isRecording = true
+        }
         try await audioSource.start(audioFrames: processing.frames)
         guard generation == transitionGeneration, !Task.isCancelled else {
             await audioSource.stop()
@@ -1018,7 +1037,62 @@ public final class CaptionSession {
         }
         try await capture.start()
         activeVoiceProcessingEnabled = capture.activeVoiceProcessingEnabled
+        try? await recorder?.setVoiceProcessingActive(capture.activeVoiceProcessingEnabled)
         return true
+    }
+
+    /// Creates this session's recording folder when recording is on. A failure to create it
+    /// is logged and captions run without a recording.
+    private func makeRecorderIfEnabled(mode: TranscriptionMode) async -> AudioRecordingWriter? {
+        guard settings.recording.enabled else { return nil }
+        let startedAt = Date.now
+        let folder = AudioRecordingStore.directory.appending(
+            path: AudioRecordingStore.folderName(startedAt: startedAt, provider: mode),
+            directoryHint: .isDirectory
+        )
+        let info = Bundle.main.infoDictionary ?? [:]
+        let metadata = AudioRecordingMetadata(
+            startedAt: AudioRecordingMetadata.timestamp(startedAt),
+            appVersion: info["CFBundleShortVersionString"] as? String ?? "unknown",
+            appBuild: info["CFBundleVersion"] as? String ?? "unknown",
+            device: DiagnosticRecorder.deviceClass,
+            operatingSystem: ProcessInfo.processInfo.operatingSystemVersionString,
+            provider: mode.diagnosticProviderID,
+            encoding: settings.recording.bitExact ? "float32" : "alac",
+            voiceProcessingRequested: requestedVoiceProcessingEnabled,
+            route: currentAudioRouteFields(reason: "recording_start"),
+            microphone: recordingMicrophoneFields()
+        )
+        do {
+            let recorder = try AudioRecordingWriter(
+                folder: folder,
+                bitExact: settings.recording.bitExact,
+                metadata: metadata
+            )
+            await diagnostics.record(
+                category: "audio",
+                name: "recording_started",
+                fields: ["encoding": metadata.encoding, "provider": metadata.provider]
+            )
+            return recorder
+        } catch {
+            await diagnostics.record(
+                category: "error",
+                name: "recording_failed",
+                fields: ["message": error.localizedDescription]
+            )
+            return nil
+        }
+    }
+
+    private func recordingMicrophoneFields() -> [String: String] {
+        var fields = [
+            "data_source": microphoneConfiguration.dataSourceID ?? "none",
+            "polar_pattern": microphoneConfiguration.polarPatternID ?? "none",
+            "orientation": String(describing: microphoneConfiguration.stereoOrientation),
+        ]
+        fields.merge(SystemMicrophoneMode.diagnosticFields) { _, new in new }
+        return fields
     }
 
     private func scheduleFailureStop() {
@@ -1039,6 +1113,14 @@ public final class CaptionSession {
     /// Records the route as `routeManager` currently reports it. Callers refresh first when
     /// the manager may be stale; a route-change callback arrives already refreshed.
     private func recordCurrentAudioRoute(reason: String) async {
+        await diagnostics.record(
+            category: "audio_route",
+            name: "capture_route",
+            fields: currentAudioRouteFields(reason: reason)
+        )
+    }
+
+    private func currentAudioRouteFields(reason: String) -> [String: String] {
         var fields = [
             "requested_input":
                 DiagnosticRedaction.identifier(
@@ -1085,11 +1167,7 @@ public final class CaptionSession {
         fields["io_buffer_duration"] =
             String(audioSession.ioBufferDuration)
         #endif
-        await diagnostics.record(
-            category: "audio_route",
-            name: "capture_route",
-            fields: fields
-        )
+        return fields
     }
 
     #if os(iOS)

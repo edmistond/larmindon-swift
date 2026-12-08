@@ -53,6 +53,20 @@ final class SessionSettingsTests: XCTestCase {
         XCTAssertEqual(settings.soniox.flacSampleRate, .hz24000)
     }
 
+    /// Recording is off unless switched on: a recording is other people's speech.
+    func testRecordingIsOffByDefaultAndReadsItsKeys() {
+        XCTAssertEqual(SessionSettings.load(from: defaults).recording, RecordingSettings())
+        XCTAssertFalse(RecordingSettings().enabled)
+        XCTAssertFalse(RecordingSettings().bitExact)
+
+        defaults.set(true, forKey: "recordRawAudio")
+        defaults.set(true, forKey: "recordingBitExact")
+        XCTAssertEqual(SessionSettings.load(from: defaults).recording, RecordingSettings(enabled: true, bitExact: true))
+
+        defaults.set("yes", forKey: "recordRawAudio")
+        XCTAssertFalse(SessionSettings.load(from: defaults).recording.enabled)
+    }
+
     func testMalformedValuesFallBackToDefaults() {
         defaults.set("cloud", forKey: "transcriptionMode")
         defaults.set("lots", forKey: "audioCaptureBufferFrameCount")

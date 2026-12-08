@@ -454,6 +454,16 @@ public enum AudioCaptureBufferFrames {
     }
 }
 
+/// Saving each session's captured audio for replay and comparison (plan 04D). Off by
+/// default: a recording is other people's speech.
+public enum AudioRecordingPreference {
+    public static let enabledStorageKey = "recordRawAudio"
+    public static let defaultEnabled = false
+    /// 32-bit float instead of Apple Lossless: about twice the size, sample-for-sample exact.
+    public static let bitExactStorageKey = "recordingBitExact"
+    public static let defaultBitExact = false
+}
+
 public enum VoiceProcessingPreference {
     public static let storageKey = "voiceProcessingEnabled"
     public static let defaultValue = true

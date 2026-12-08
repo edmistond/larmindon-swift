@@ -109,13 +109,21 @@ struct CaptureStatusLabel: View {
 
     var body: some View {
         let status = session.captureStatus
-        Text(text(for: status))
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(CaptureStatusAppearance(status).color(accent: accent))
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
-            .contentTransition(.opacity)
-            .animation(.easeOut(duration: 0.2), value: status)
+        HStack(spacing: 6) {
+            if session.isRecording {
+                // Static on purpose: no pulsing, to keep redraws (and battery) down.
+                Image(systemName: "record.circle")
+                    .foregroundStyle(.red)
+                    .accessibilityLabel("Recording audio")
+            }
+            Text(text(for: status))
+                .foregroundStyle(CaptureStatusAppearance(status).color(accent: accent))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .contentTransition(.opacity)
+                .animation(.easeOut(duration: 0.2), value: status)
+        }
+        .font(.subheadline.weight(.semibold))
     }
 
     private func text(for status: CaptureStatus) -> String {

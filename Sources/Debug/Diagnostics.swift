@@ -457,7 +457,7 @@ public actor DiagnosticRecorder {
     /// so can't be touched from this actor. The identifier it returns ("iPhone17,1") is also
     /// strictly more useful in a bundle than the word "iPhone" — thermal and memory limits
     /// differ by model, and both matter for diagnosing a background kill.
-    private static var deviceClass: String {
+    static var deviceClass: String {
         #if os(iOS)
         let key = "hw.machine"
         #else

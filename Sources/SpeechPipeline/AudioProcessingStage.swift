@@ -10,7 +10,8 @@ import Foundation
 protocol AudioFrameProcessor: AnyObject {
     /// Stable name for diagnostics, such as `high_pass`.
     var id: String { get }
-    /// Returns the processed buffer, which may be `buffer` itself, or nil to discard it.
+    /// Returns the processed buffer, which may be `buffer` itself modified in place, or nil
+    /// to discard it.
     func process(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer?
 }
 
@@ -50,10 +51,19 @@ actor AudioProcessingStage {
         var totalProcessing: Duration = .zero
         /// Worst time from capture to this stage, which shows a backlog upstream.
         var maxInputAge: Duration = .zero
+        /// Input frames the recorder lost because it fell behind.
+        var tapOverflowed = 0
+        /// Input frames the recorder lost because they could not be copied.
+        var tapCopyFailures = 0
     }
 
     nonisolated let frames: AsyncStream<CapturedAudioFrame>
     nonisolated let profile: AudioProcessingProfile
+    /// The unprocessed input, for the recorder (plan 04D). Nil unless asked for. Bounded
+    /// separately and more generously than `frames`, because disk writes can stall; when
+    /// it is full the oldest frames are dropped and counted, and the provider is unaffected.
+    nonisolated let inputTap: AsyncStream<CapturedAudioFrame>?
+    private let tapContinuation: AsyncStream<CapturedAudioFrame>.Continuation?
     private let continuation: AsyncStream<CapturedAudioFrame>.Continuation
     private let processors: [any AudioFrameProcessor]
     private let diagnostics: DiagnosticRecorder
@@ -62,6 +72,8 @@ actor AudioProcessingStage {
     init(
         voiceProcessingRequested: Bool,
         bufferLimit: Int = 32,
+        tapsInput: Bool = false,
+        tapBufferLimit: Int = 256,
         diagnostics: DiagnosticRecorder = .shared,
         makeProcessors: @Sendable () -> [any AudioFrameProcessor] = { [] }
     ) {
@@ -73,6 +85,17 @@ actor AudioProcessingStage {
         )
         self.diagnostics = diagnostics
         (frames, continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(bufferLimit))
+        if tapsInput {
+            let (tap, tapContinuation) = AsyncStream.makeStream(
+                of: CapturedAudioFrame.self,
+                bufferingPolicy: .bufferingNewest(tapBufferLimit)
+            )
+            inputTap = tap
+            self.tapContinuation = tapContinuation
+        } else {
+            inputTap = nil
+            tapContinuation = nil
+        }
     }
 
     /// Processes `input` until it ends, then finishes `frames`. Call once.
@@ -82,6 +105,7 @@ actor AudioProcessingStage {
             process(frame)
         }
         continuation.finish()
+        tapContinuation?.finish()
         await diagnostics.record(category: "audio", name: "processing_stopped", fields: diagnosticFields())
     }
 
@@ -91,6 +115,7 @@ actor AudioProcessingStage {
         let started = ContinuousClock.now
         statistics.framesIn += 1
         statistics.maxInputAge = max(statistics.maxInputAge, started - frame.capturedAt)
+        tap(frame)
 
         var buffer: AVAudioPCMBuffer? = frame.buffer
         for processor in processors {
@@ -112,6 +137,23 @@ actor AudioProcessingStage {
         }
     }
 
+    /// Hands the unprocessed frame to the recorder. Processors may change a buffer in
+    /// place, so the recorder gets its own copy unless nothing will touch the original.
+    private func tap(_ frame: CapturedAudioFrame) {
+        guard let tapContinuation else { return }
+        var recorded = frame
+        if !processors.isEmpty {
+            guard let copy = frame.buffer.copyPCMBuffer() else {
+                statistics.tapCopyFailures += 1
+                return
+            }
+            recorded = CapturedAudioFrame(buffer: copy, capturedAt: frame.capturedAt)
+        }
+        if case .dropped = tapContinuation.yield(recorded) {
+            statistics.tapOverflowed += 1
+        }
+    }
+
     private func diagnosticFields() -> [String: String] {
         var fields = profile.diagnosticFields
         fields["frames_in"] = String(statistics.framesIn)
@@ -123,6 +165,10 @@ actor AudioProcessingStage {
             statistics.framesIn == 0 ? 0 : Self.microseconds(statistics.totalProcessing) / statistics.framesIn
         )
         fields["max_input_age_ms"] = String(Self.microseconds(statistics.maxInputAge) / 1_000)
+        if tapContinuation != nil {
+            fields["recording_overflowed"] = String(statistics.tapOverflowed)
+            fields["recording_copy_failures"] = String(statistics.tapCopyFailures)
+        }
         return fields
     }
 

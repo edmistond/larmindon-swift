@@ -34,6 +34,10 @@ let iOSInfoPlist: [String: Plist.Value] = sharedPrivacyPlist.merging([
     // two after backgrounding and transcription dies silently. Recording continues under
     // either category `IOSAudioSessionCapturePolicy` selects.
     "UIBackgroundModes": .array([.string("audio")]),
+    // Session recordings (plan 04D) live in Documents/Recordings. These make that folder
+    // visible in the Files app and in Finder over USB, with no entitlement needed.
+    "UIFileSharingEnabled": true,
+    "LSSupportsOpeningDocumentsInPlace": true,
     "CFBundleURLTypes": .array([
         .dictionary([
             "CFBundleURLName": .string("com.davidedmiston.larmindon.captions"),

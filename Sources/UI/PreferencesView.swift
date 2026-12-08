@@ -18,6 +18,10 @@ public struct PreferencesView: View {
     private var voiceProcessingEnabled = VoiceProcessingPreference.defaultValue
     @AppStorage(ProfanityFilterPreference.storageKey)
     private var profanityFilterEnabled = ProfanityFilterPreference.defaultValue
+    @AppStorage(AudioRecordingPreference.enabledStorageKey)
+    private var recordingEnabled = AudioRecordingPreference.defaultEnabled
+    @AppStorage(AudioRecordingPreference.bitExactStorageKey)
+    private var recordingBitExact = AudioRecordingPreference.defaultBitExact
     @AppStorage(SonioxAudioEncoding.storageKey)
     private var sonioxAudioEncodingRaw = SonioxAudioEncoding.defaultValue.rawValue
     @AppStorage(SonioxOpusBitRate.storageKey)
@@ -108,6 +112,15 @@ public struct PreferencesView: View {
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            }
+
+            Section("Recordings") {
+                Toggle("Save session audio", isOn: $recordingEnabled)
+                Toggle("Bit-exact (about twice the size)", isOn: $recordingBitExact)
+                    .disabled(!recordingEnabled)
+                Text(recordingFootnote)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             Section("Soniox") {
@@ -245,6 +258,20 @@ public struct PreferencesView: View {
     }
 
     private var hasSonioxCredential: Bool { sonioxCredential == .stored }
+
+    private var recordingFootnote: String {
+        #if os(iOS)
+        let location = "Files › On My iPhone › Larmindon › Recordings"
+        #else
+        let location = "~/Library/Application Support/Larmindon/Recordings"
+        #endif
+        return """
+            Saves each session's microphone audio, before any processing, with its live captions, \
+            for replay and comparison. Recordings capture other people's speech and stay on this \
+            device until you share them. Find them in \(location). Takes effect the next time \
+            capture starts.
+            """
+    }
 
     private var audioBufferFrameCountBinding: Binding<Double> {
         Binding {
