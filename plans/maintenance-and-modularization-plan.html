@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <meta name="description" content="A phased maintenance plan for Larmindon: deterministic quality gates, safer lifecycle boundaries, modular speech providers, and preparation for an experimental audio processing pipeline.">
+  <meta name="description" content="A phased maintenance plan for Larmindon: deterministic quality gates, safer lifecycle boundaries, a cleanup pass, modular speech providers including on-device FluidAudio experiments, and preparation for an experimental audio processing pipeline.">
   <title>Larmindon · Maintenance &amp; modularization plan</title>
   <style>
     :root {
@@ -152,15 +152,18 @@
           <li><a href="#guardrails">Behavior to preserve</a></li>
           <li><a class="phase-link" href="#phase-1"><span>01</span> Establish quality gates</a></li>
           <li><a class="phase-link" href="#phase-2"><span>02</span> Protect lifecycle boundaries</a></li>
+          <li><a class="phase-link" href="#phase-g"><span>G</span> Clear the ground</a></li>
           <li><a class="phase-link" href="#phase-3"><span>03</span> Complete provider seams</a></li>
           <li><a class="phase-link" href="#phase-4"><span>04</span> Unify capture for DSP</a></li>
           <li><a class="phase-link" href="#phase-5"><span>05</span> Enforce stable modules</a></li>
           <li><a href="#validation">Validation &amp; rollout</a></li>
           <li><a href="#starting-point">Where to begin</a></li>
+          <li><a href="#left-alone">Deliberately left alone</a></li>
+          <li><a href="#glossary">Glossary</a></li>
           <li><a href="#references">Evidence &amp; references</a></li>
         </ol>
       </nav>
-      <p class="rail-note">Phase 01 implemented locally.<br>Remaining phases are proposed.<br><br>Self-contained · works offline · print styles included</p>
+      <p class="rail-note">Phases 01–02 implemented.<br>Phase G added 8 December 2026.<br>Remaining phases are proposed.<br><br>Self-contained · works offline · print styles included</p>
     </aside>
 
     <main id="main">
@@ -170,8 +173,10 @@
         <p class="lede">A maintenance and modularization plan for Larmindon, preparing the audio pipeline and speech-provider boundaries for what comes next.</p>
         <div class="meta">
           <span><strong>Prepared</strong> <time datetime="2026-09-18">18 September 2026</time></span>
-          <span><strong>Status</strong> 01A–01C implemented</span>
+          <span><strong>Status</strong> 01–02 implemented; G proposed</span>
           <span><strong>Audited revision</strong> <code>fe9eeb1</code></span>
+          <span><strong>Revised</strong> <time datetime="2026-12-08">8 December 2026</time>, merging the <a href="code-quality-findings.md">December findings</a> (checked at <code>4c06fbe</code>)</span>
+          <span><a href="#glossary">Glossary</a></span>
         </div>
       </header>
 
@@ -184,7 +189,11 @@
           <p><strong>Recommended investment:</strong> establish deterministic checks, strengthen failure-path tests, finish the provider abstraction, and consolidate capture. Introduce build-enforced module boundaries after those responsibilities have settled.</p>
         </div>
         <p>Tasks 01A–01C now provide a local check workflow, consistent formatting, and a Swift compiler warning gate; CI and release automation are deferred. The remaining phases are proposals. Task identifiers make individual changes easy to request, review, and roll back. Proposed type names describe responsibilities; they are not a requirement to introduce a framework or a particular dependency.</p>
-        <p>Existing behavior is the baseline. Structural changes and intentional behavior fixes should be separate changes, with separate evidence. DSP algorithms, Azure integration, and speech-quality claims remain follow-on work.</p>
+        <p>Existing behavior is the baseline. Structural changes and intentional behavior fixes should be separate changes, with separate evidence. DSP (digital signal processing) algorithms, Azure integration, and speech-quality claims remain follow-on work.</p>
+        <div class="callout">
+          <p><strong>December 2026 revision.</strong> The next feature is no longer Azure: it is experimenting with <strong>FluidAudio</strong>, an open-source Swift package that runs speech models on-device through Core ML. That changes the order, not the shape, of this plan. A FluidAudio adapter takes audio frames from the app the way Soniox does, rather than owning the microphone the way the Apple SpeechAnalyzer source does, so it needs the Phase 03 provider seams but not Phase 04 capture unification: it can ride on the existing <code>AudioCaptureSession</code> path that Soniox already uses.</p>
+          <p>This revision also merges the <a href="code-quality-findings.md">December code-quality findings</a> and their evaluation. Their cheap, verified items become a new cleanup phase, <a href="#phase-g">G</a>, ahead of Phase 03. Items that were real but are better done inside an existing task are folded into 03A, 03B, 04B, and 04C. Items that were rejected are listed under <a href="#left-alone">Deliberately left alone</a> so they are not re-proposed.</p>
+        </div>
       </section>
 
       <section id="baseline" aria-labelledby="baseline-title">
@@ -231,7 +240,7 @@
         <h2 id="guardrails-title">The compatibility contract.</h2>
         <ul>
           <li><strong>Saved configuration survives.</strong> Preserve preference keys, serialized enum values, defaults, theme migration, and Keychain service/account identifiers. Add explicit migration tests when a representation changes.</li>
-          <li><strong>Captions retain their meaning.</strong> Preserve finalized order, volatile replacement, speaker boundaries, transcript export, scroll position, and clear behavior.</li>
+          <li><strong>Captions retain their meaning.</strong> Preserve finalized order, volatile replacement, speaker boundaries, transcript export, scroll position, and clear behavior. Full scrollback is a feature: performance work must never cap, window, or summarize the transcript.</li>
           <li><strong>Start and Stop remain predictable.</strong> Preserve generation guards, local teardown ordering, bounded provider finishing, and rejection of stale events from retired providers.</li>
           <li><strong>Launchers remain idle-only.</strong> A widget launch must not replace a running, starting, stopping, or interrupted session. A consumed tap must not queue a later restart.</li>
           <li><strong>Interruptions respect user intent.</strong> A deliberate Stop must disarm recovery. Route release must never tear down the replacement session.</li>
@@ -328,17 +337,78 @@
         </article>
       </section>
 
+      <section class="phase" id="phase-g" aria-labelledby="phase-g-title">
+        <div class="phase-head"><span class="phase-number">Phase G</span><span class="tag">Cleanup · added December 2026</span></div>
+        <h2 id="phase-g-title">Clear the ground.</h2>
+        <p class="dependency">Prerequisites: none beyond the Phase 01 checks. Lettered rather than numbered so the existing 03–05 task identifiers stay stable. G1–G3 need no hardware and take about half a day; G4 and G5 need a pass on the phone.</p>
+        <p>These come from the <a href="code-quality-findings.md">December findings</a>, keeping only items that were verified in the code and are cheap. None of them changes what audio reaches a recognizer: no sample-rate, bitrate, buffer-size, drop-policy, or gating changes. Each is its own checkpoint.</p>
+        <article class="work" id="task-g1">
+          <span class="work-id">G1 · Stop the root view observing captions · Low risk</span>
+          <h3>Caption updates should not rebuild the whole screen.</h3>
+          <p><code>LarmindonRootView</code> has a computed <code>captions</code> property that reads <code>session.store.finalizedChunks</code> and <code>volatileCaptions</code>. Because it is read inside the root <code>body</code>, every partial caption re-runs the whole root view, toolbar included. That undoes the leaf-view extraction already done for the status label and clear buttons. Move those reads into a small leaf view that wraps <code>CaptionDisplayView</code>.</p>
+          <p>Two problems ride along. <code>isSelectedModeConfigured</code> is read three times per root body pass and makes a Keychain lookup (<code>SecItemCopyMatching</code>, an inter-process call) each time in server mode; cache the result and refresh it when Settings closes or the credential changes. On macOS, <code>TranscriptCommands</code> builds the entire transcript string through <code>fullTranscript</code> only to test <code>.isEmpty</code>; test the two collections instead.</p>
+          <p>This is the only item in the review certain to reduce work on every caption update, which also means fewer screen redraws and less battery.</p>
+          <p class="acceptance"><strong>Acceptance:</strong> unit tests pass; Instruments' SwiftUI view-body counts show the root body no longer re-evaluating on volatile updates; the Copy/Export menu item still enables and disables correctly; Settings shows the credential state correctly after adding and removing a key.</p>
+          <p class="evidence">Evidence: <a href="../Sources/UI/LarmindonRootView.swift">LarmindonRootView.swift</a> (<code>captions</code>, <code>isSelectedModeConfigured</code>); <a href="../Sources/App/LarmindonApp.swift">LarmindonApp.swift</a> (<code>TranscriptCommands</code>).</p>
+        </article>
+        <article class="work" id="task-g2">
+          <span class="work-id">G2 · Hygiene batch · Very low risk</span>
+          <h3>Small, verified fixes with no behavior change.</h3>
+          <ul>
+            <li><code>LiveSpeechAnalyzerTranscriptionSource.stop()</code> never calls <code>levelContinuation.finish()</code>, unlike <code>AudioCaptureSession.stop()</code>. Harmless today because <code>CaptionSession</code> cancels its level task, but a new consumer would hang.</li>
+            <li>Three identical single-buffer <code>AVAudioConverter</code> input providers (in the dynamic converter, the Soniox source, and the Soniox wire encoder) become one shared type.</li>
+            <li><code>MacAudioDeviceProvider.inputDevicesWithIDs()</code> has no callers; delete it. <code>macOSDefaultInputDeviceID()</code> duplicates <code>MacAudioDeviceProvider.defaultInputDeviceID()</code>; keep one.</li>
+            <li>On a route change, <code>AudioRouteManager</code> refreshes, then <code>CaptionSession</code> wraps an already main-actor callback in another <code>Task</code> and refreshes again. Drop the second refresh and the extra hop.</li>
+            <li>If G5 is not done, correct the comment at the top of <code>CaptionDisplayView</code> that claims a volatile update “re-diffs only the tail”.</li>
+          </ul>
+          <p class="acceptance"><strong>Acceptance:</strong> <code>./scripts/check.sh</code> passes; route-change diagnostics still record one route entry per change.</p>
+        </article>
+        <article class="work" id="task-g3">
+          <span class="work-id">G3 · Pure file moves · Very low risk</span>
+          <h3>Put types in files named for them.</h3>
+          <p>Three oversized files hold types unrelated to their names. <code>LiveSpeechAnalyzerTranscriptionSource.swift</code> carries about 480 lines of macOS Core Audio capture. <code>SonioxTranscriptionSource.swift</code> carries the sentence accumulator, the speaker formatter, and the PCM (raw sample) converter. <code>CaptionSession.swift</code> carries <code>MicrophoneConfigurationStore</code>. Move each out, one checkpoint per source file, with no edits beyond access control where the compiler requires it.</p>
+          <p>This makes later diffs smaller, gives a FluidAudio adapter a clear model to copy, and is the first step of 04A anyway. Do not extract stages from <code>performStart</code> for their own sake; its generation guards read better in one place.</p>
+          <p class="acceptance"><strong>Acceptance:</strong> <code>./scripts/check.sh</code> passes; each diff is moves only; <code>Package.swift</code> and <code>Project.swift</code> both pick up the new files.</p>
+        </article>
+        <article class="work" id="task-g4">
+          <span class="work-id">G4 · Throttle on-device level snapshots · Low risk, needs the phone</span>
+          <h3>Stop waking the main actor 62 times a second.</h3>
+          <p>In on-device mode the tap publishes a level snapshot on every audio callback, about 62 a second at 768 frames, for the whole session. Each wakes the main actor to update <code>CaptureStatusTracker</code>, whose thresholds are in seconds, and then <code>publishAudioLevels</code> drops about two thirds of them under its own 50 ms throttle. The main screen shows no meter; only the Microphone panel reads these values. Server mode already publishes four a second.</p>
+          <p>Give <code>LiveAudioState</code> the same shape as <code>ServerAudioLevelReporter</code>: publish immediately when speech state or buffer size changes, otherwise at most 20 a second. Use monotonic uptime instead of creating several <code>Date</code> values per callback. Keep the Apple meter's speech-activity meaning; this changes how often it reports, not what it reports.</p>
+          <p class="acceptance"><strong>Acceptance:</strong> new reporter tests cover immediate publish on state change and the rate cap; on the phone, the Microphone panel meter and the capture status still track speech. The battery effect is theorized: compare <code>ProcessEnergyReading</code> across two on-device sessions before and after.</p>
+        </article>
+        <article class="work" id="task-g5">
+          <span class="work-id">G5 · Make a partial-caption update cost the same at hour three · Medium risk, needs the phone</span>
+          <h3>Isolate the finalized list from the live tail.</h3>
+          <p><code>CaptionDisplayView</code> rebuilds <code>Array(finalizedChunks.enumerated())</code> and hands <code>ForEach</code> a new collection on every partial update, several times a second. Three hours into a meeting, that is thousands of elements per update. Put the finalized <code>ForEach</code> in its own <code>Equatable</code> child view keyed on the chunk array's identity plus the speaker at the seam, so SwiftUI skips it when only the live tail changed. Scrollback stays complete and lazy.</p>
+          <p class="acceptance"><strong>Acceptance:</strong> Instruments on a long synthetic transcript shows the finalized list skipped on partial updates; on the phone, scroll-follow, scrolling back during capture, Clear, and undo all behave as before. Until measured, the win is theorized.</p>
+          <p class="evidence">Evidence: <a href="../Sources/UI/CaptionDisplayView.swift">CaptionDisplayView.swift</a>; existing scroll-policy tests.</p>
+        </article>
+      </section>
+
       <section class="phase" id="phase-3" aria-labelledby="phase-3-title">
-        <div class="phase-head"><span class="phase-number">Phase 03</span><span class="tag">Azure preparation</span></div>
+        <div class="phase-head"><span class="phase-number">Phase 03</span><span class="tag">FluidAudio and Azure preparation</span></div>
         <h2 id="phase-3-title">Complete the provider seams.</h2>
-        <p class="dependency">Prerequisites: keep lifecycle regression checks green. Prove the boundary with a fake second provider before adding Azure.</p>
+        <p class="dependency">Prerequisites: keep lifecycle regression checks green; G1–G3 done. Order within the phase: 03A, 03D, 03B, 03C. Prove the boundary with a fake second provider, then add FluidAudio as the first real one. Azure follows on the same seams.</p>
+        <div class="callout">
+          <p><strong>What FluidAudio changes.</strong> Today <code>TranscriptionMode</code> has two cases: <code>onDevice</code>, which always means Apple SpeechAnalyzer, and <code>server</code>, whose title is literally “Soniox”. <code>ServerProviderID</code> has one case. FluidAudio is on-device <em>and</em> audio-consuming, so “on-device” can no longer imply “Apple”, and “audio-consuming” can no longer imply “server”. Provider identity has to stand on its own, with on-device versus cloud as a property of the provider rather than the other way round. Stored values must still resolve to today's Apple and Soniox choices.</p>
+        </div>
         <article class="work" id="task-3a">
           <span class="work-id">03A · Typed session configuration</span>
           <h3>Resolve settings once for each start.</h3>
           <p>Create a typed settings snapshot that contains provider selection, capture settings, and recognition settings. Keep those concerns distinguishable within the snapshot: profanity handling is recognition configuration, while buffer size and voice processing concern capture.</p>
           <p>Centralize preference keys, defaults, decoding, and migration. Preserve existing storage formats and when each setting takes effect. Avoid adding more independent optional parameters to <code>CaptionSession.start</code>; retain its current entry points as compatibility adapters initially.</p>
-          <p>Use one credential dependency for session construction, readiness state, and Settings. Distinguish a missing credential from a Keychain access error. Preserve the existing Keychain service and account values.</p>
+          <p>Use one credential dependency for session construction, readiness state, and Settings. Distinguish a missing credential from a Keychain access error. Preserve the existing Keychain service and account values. This replaces the cached credential check from G1 with a proper readiness value.</p>
+          <p>Concretely, from the December review: adding a capture setting today means touching <code>CaptionSession.init</code>, <code>start</code>, <code>startIfIdle</code>, the stored properties, <code>makeSource</code>, and both views' <code>@AppStorage</code> lists, through nine optional parameters. Two keys (<code>"vadSensitivity"</code>, <code>"profanityFilterEnabled"</code>) are still bare string literals in two files. Do this first among the structural tasks: it is testable off-device, and FluidAudio will bring settings of its own (model choice, at least).</p>
           <p class="acceptance"><strong>Acceptance:</strong> existing stored values resolve identically; malformed values fall back explicitly; settings displayed and used at startup agree; missing-key and Keychain-error cases are testable without touching personal credentials.</p>
+        </article>
+        <article class="work" id="task-3d">
+          <span class="work-id">03D · Typed session state and notices · Added December 2026</span>
+          <h3>Stop comparing strings to decide what the user sees.</h3>
+          <p><code>speechAnalyzerState</code> is a <code>String</code> (“Starting …”, “Running …”, “Reconnecting”, “Interrupted”, “Error”) that <code>CaptureControls</code> compares against <code>"Error"</code>. <code>lastError</code> carries real errors, the silent-capture warning, and the reconnect notice, and is cleared by string equality (<code>if lastError == warning { lastError = nil }</code>). Replace the state with an enum and the banner with a small type that records its source, so each notice is cleared by the thing that raised it.</p>
+          <p>Do this before 03B. A FluidAudio provider brings states the current strings have no place for, such as fetching or compiling a model on first use, and adding them as more strings would multiply the stale-banner cases. Keep the visible wording unchanged in this task.</p>
+          <p class="acceptance"><strong>Acceptance:</strong> existing interruption and restart tests pass; new tests cover each notice being raised and cleared by its own source, and a reconnect notice not clearing an unrelated error.</p>
+          <p class="evidence">Evidence: <a href="../Sources/SpeechPipeline/CaptionSession.swift">CaptionSession.swift</a> (<code>speechAnalyzerState</code>, <code>lastError</code>).</p>
         </article>
         <article class="work" id="task-3b">
           <span class="work-id">03B · Provider-aware construction</span>
@@ -346,6 +416,15 @@
           <p>Introduce a provider-aware factory and a small audio-input capability such as <code>SessionAudioTranscriptionSource.start(audioFrames:)</code>. Use the capability in <code>CaptionSession</code> instead of a concrete Soniox downcast. Keep background finishing a separate capability, because accepting audio and draining safely are different promises.</p>
           <p>Thread provider identity through selection, credential lookup, source construction, active state, and diagnostics. The existing provider picker persists a value, but those production paths still hardcode Soniox. Preserve the current default and visible Soniox behavior while completing the wiring.</p>
           <p>Keep wire protocols inside adapters. Soniox retains its token decoder, sentence accumulator, configuration, and finish handshake. Azure can choose an SDK or transport independently and keep region/endpoint configuration separate from secrets. Do not generalize the Soniox wire model into a universal network protocol.</p>
+          <p>Today the capture path is chosen by <code>mode == .server</code> plus an <code>as? SonioxTranscriptionSource</code> downcast. The new capability should decide that instead: any audio-consuming provider gets the shared <code>AudioCaptureSession</code> frame stream, whether it is on-device or cloud.</p>
+          <h4>The FluidAudio adapter</h4>
+          <ul>
+            <li><strong>Off the main actor from the start.</strong> The existing sources inherit the main actor for their conversion and encoding loops (see 04C). Do not copy that pattern: model inference is much heavier than Opus encoding. Run conversion and inference on a dedicated actor or task, and publish only caption events to the main actor.</li>
+            <li><strong>Format conversion at the adapter boundary.</strong> Convert to whatever the model expects inside the adapter, as Soniox does. Do not change what <code>AudioCaptureSession</code> produces.</li>
+            <li><strong>Meter meaning is a decision.</strong> The Apple meter shows speech activity and the Soniox meter shows provider activity. Choose which one FluidAudio's reporter means and record it; do not inherit one by accident.</li>
+            <li><strong>Model lifecycle is part of start.</strong> Where models are stored, when they are fetched, and what Start does while they load are user-visible behaviors with states from 03D. Check them against FluidAudio's current documentation when this task starts.</li>
+            <li><strong>Dependency in both build descriptions.</strong> Add the package to <code>Package.swift</code> and <code>Project.swift</code> together, and confirm the widget target does not link it.</li>
+          </ul>
           <p class="acceptance"><strong>Acceptance:</strong> a fake second audio-consuming provider starts through the same session path without another concrete-type branch; the selected provider determines credentials and diagnostics; Soniox fixtures and lifecycle tests remain unchanged in outcome.</p>
           <p class="evidence">Evidence: <a href="../Sources/SpeechPipeline/CaptionSession.swift">CaptionSession.swift</a>, lines 275–304 and 571–603; <a href="../Sources/UI/PreferencesView.swift">PreferencesView.swift</a>, lines 102–107; <a href="../Sources/SpeechPipeline/TranscriptionSource.swift">current source contract</a>.</p>
         </article>
@@ -354,7 +433,7 @@
           <h3>Specify the behavior every adapter must provide.</h3>
           <p>Build reusable scenarios for successful start, missing configuration, partial replacement, final append, empty updates, optional speaker information, terminal failure, cancellation, and bounded finishing. Define whether an adapter is single-use; do not accidentally promise restartability for a source whose streams have finished.</p>
           <p>Use normalized events at the app boundary while retaining provider-specific fixtures and rich timing/token information inside the adapter or a separate evaluation event stream. Keep the UI contract small; future evaluation should not have to reconstruct provider timing from rendered strings.</p>
-          <p class="acceptance"><strong>Acceptance:</strong> Soniox and the fake second provider pass applicable common scenarios; unsupported capabilities are explicit; app-level code does not inspect provider wire events; normal Stop still preserves the current rapid-restart contract.</p>
+          <p class="acceptance"><strong>Acceptance:</strong> Soniox, the fake second provider, and the FluidAudio adapter pass applicable common scenarios; unsupported capabilities are explicit; app-level code does not inspect provider wire events; normal Stop still preserves the current rapid-restart contract.</p>
         </article>
       </section>
 
@@ -385,6 +464,7 @@
           <h3>Make gaps and buffer lifetime explicit.</h3>
           <p>Extend the frame contract with monotonic sequence, sample start/count, capture host time, format identity, and discontinuity information. Document whether a buffer is immutable after publication or uniquely transferred to one consumer. A <code>let</code> reference to a mutable PCM buffer does not itself establish immutability.</p>
           <p>Keep queues bounded and expose where drops occur. Distinguish capture loss from converter failure and processing backlog. Sample position should be the canonical audio timeline; diagnostics should not have to infer gaps from wall-clock timestamps.</p>
+          <p>Once ownership is defined, drop the redundant copy on the macOS direct-capture path: <code>makeMonoBuffer</code> allocates a fresh buffer and the sink then copies it again. The copy on the <code>AVAudioEngine</code> path stays, because the engine reuses tap buffers. Not before this task; the saving is one small copy per callback.</p>
           <p>Audit <code>@unchecked Sendable</code> wrappers at this boundary and record their safety assumptions. If a recorder is later added, use bounded explicit fan-out and account for recording loss without blocking the capture callback.</p>
           <p class="acceptance"><strong>Acceptance:</strong> tests verify ownership, ordering, changing formats, overflow, and discontinuity propagation; metadata addition does not change samples or provider-facing format; drops are observable at the stage where they occur.</p>
         </article>
@@ -392,6 +472,7 @@
           <span class="work-id">04C · Bypass processing worker</span>
           <h3>Prove the new path before changing the signal.</h3>
           <p>Introduce a serial processing worker outside the main actor with an explicit bounded handoff. The existing sources create main-actor-inherited tasks that perform synchronous conversion; avoid placing denoising or beamforming inside those loops or inside the real-time capture callback.</p>
+          <p>Move the Soniox encode loop and the on-device conversion loop off the main actor here, not as a standalone change: doing it alone reshuffles the reconnect state (<code>client</code>, <code>reconnectTask</code>, <code>timeline</code>) for a hitch nobody has reported. Opus on a 20 ms frame is typically well under a millisecond; read the encode-duration figures already in a real diagnostics bundle before claiming a win.</p>
           <p>Start with an identity processor. Resolve an immutable processing profile at session start that records requested and active Apple voice processing, ordered custom stages, and configuration identity. Keep Apple voice processing selectable and preserve the current default.</p>
           <p>Do not add VAD gating, new resampling, denoising, or altered stop-time finalization in this change. A recording/evaluation drain path may eventually need different completion semantics from the responsive UI Stop path; specify that separately.</p>
           <p class="acceptance"><strong>Acceptance:</strong> bypass preserves sample values, order, frame accounting, and conversion inputs; measured latency and drops remain within an agreed baseline; UI work does not execute custom processing; Stop cancels or drains workers according to the documented lifecycle.</p>
@@ -446,15 +527,76 @@
         <p class="eyebrow">Where to begin</p>
         <h2 id="starting-title">The first useful milestone.</h2>
         <div class="callout">
-          <p><strong>Phases 01 and 02 are implemented:</strong> deterministic local quality checks, partial-start cleanup, explicit failure and overflow contracts, checked SQLite reads, and controlled lifecycle/transport tests. Physical microphone, interruption, and live-provider validation remain device checks. The next structural milestone is Phase 03; DSP and unified capture remain Phase 04 work.</p>
+          <p><strong>Phases 01 and 02 are implemented:</strong> deterministic local quality checks, partial-start cleanup, explicit failure and overflow contracts, checked SQLite reads, and controlled lifecycle/transport tests. Physical microphone, interruption, and live-provider validation remain device checks. The next milestone is Phase G, then the Phase 03 seams for FluidAudio. DSP and unified capture remain Phase 04 work.</p>
         </div>
-        <p>After that, choose the next boundary according to the upcoming feature:</p>
+        <div class="table-wrap">
+          <table>
+            <caption>Proposed order, December 2026</caption>
+            <thead><tr><th scope="col">Step</th><th scope="col">Change</th><th scope="col">Risk</th><th scope="col">How to verify</th></tr></thead>
+            <tbody>
+              <tr><td>1</td><td><a href="#task-g1">G1</a> root observation, credential cache, menu item</td><td>Low</td><td>Unit tests; body re-evaluations in Instruments</td></tr>
+              <tr><td>2</td><td><a href="#task-g2">G2</a> hygiene batch</td><td>Very low</td><td><code>./scripts/check.sh</code></td></tr>
+              <tr><td>3</td><td><a href="#task-g3">G3</a> file moves</td><td>Very low</td><td><code>./scripts/check.sh</code>; one checkpoint per file</td></tr>
+              <tr><td>4</td><td><a href="#task-3a">03A</a> typed settings, provider identity separate from mode</td><td>Medium</td><td>Preference and restart tests; stored values resolve identically</td></tr>
+              <tr><td>5</td><td><a href="#task-3d">03D</a> typed state and notices</td><td>Medium</td><td>Interruption/restart tests plus new notice-clearing tests</td></tr>
+              <tr><td>6</td><td><a href="#task-3b">03B</a> audio-input capability, fake second provider</td><td>Medium</td><td>Lifecycle tests through the fake provider</td></tr>
+              <tr><td>7</td><td>FluidAudio adapter on the 03B seam, with <a href="#task-3c">03C</a> contract tests</td><td>Medium, needs hardware</td><td>Contract tests; on-device sessions on the phone and Mac</td></tr>
+              <tr><td>Any time</td><td><a href="#task-g4">G4</a> level throttle and <a href="#task-g5">G5</a> finalized-list isolation</td><td>Low / medium</td><td>Phone pass each; independent of the provider work</td></tr>
+              <tr><td>Later</td><td>04A–04C, including encoding off the main actor; 05A–05B</td><td>High, hardware-sensitive</td><td>As those tasks specify</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>G4 and G5 can slot in whenever there is a phone session to spare; nothing in Phase 03 depends on them. If priorities change, choose the next boundary according to the upcoming feature:</p>
         <ul>
+          <li><strong>FluidAudio comes first (current):</strong> G1–G3, then 03A, 03D, 03B. The proving step is the fake second provider; FluidAudio is the first real provider through the seam. It does not need Phase 04.</li>
           <li><strong>Azure comes first:</strong> complete 03A–03C. The proving step is a second fake provider passing through the existing session, before any real service integration.</li>
           <li><strong>Audio processing comes first:</strong> complete the provider audio-input seam, then 04A–04C. The proving step is unchanged output through a single capture path and bypass worker.</li>
           <li><strong>General maintenance continues:</strong> take selected 05A tasks as separate changes. Defer production target splitting until dependency direction is clear.</li>
         </ul>
         <p>No new runtime dependency is required merely to begin this plan. The initial maintenance work can use the existing Swift/Xcode toolchain and a pinned development-only linter. Algorithm, SDK, and more extensive tooling dependencies should be evaluated with the feature that needs them.</p>
+      </section>
+
+      <section id="left-alone" aria-labelledby="left-alone-title">
+        <p class="eyebrow">Deliberately left alone</p>
+        <h2 id="left-alone-title">Findings this plan declines.</h2>
+        <p>The <a href="code-quality-findings.md">December findings</a> were nearly all accurate. These were weighed and set aside, so they should not come back as new proposals without new evidence.</p>
+        <ul>
+          <li><strong>Capping, windowing, or summarizing the transcript.</strong> Full scrollback is the feature. Its cost is handled by G5, not by a limit.</li>
+          <li><strong>Pruning the on-device source's finalized-range set.</strong> It guards against SpeechAnalyzer re-delivering finalized results; one short string per result, a few hundred kilobytes after hours.</li>
+          <li><strong>Unifying the two capture stacks as a “quick win”.</strong> The roughly 350 duplicated lines are real, but this is the macOS capture code in <code>CLAUDE.md</code>'s “don't undo these” list. It stays task 04A, behind lifecycle tests and a hardware pass.</li>
+          <li><strong>Reordering Soniox <code>performStop</code>.</strong> Awaiting the audio task first is the drain that sends captured audio before the end-of-stream frame. The stall it could cause needs a caller that stops without closing the frame stream; none does, and the watchdog covers it.</li>
+          <li><strong>Reusing scratch buffers in the encoders and Ogg muxer, or hand-written vDSP (Accelerate's vector routines) in the level meter.</strong> Small wins on correct, tested code, with real risk of subtle audio bugs.</li>
+          <li><strong>Micro-fixes:</strong> the diagnostics ring buffer's <code>removeFirst</code>, per-call date formatters, the two-pass token filter, <code>lastVolatileResult</code>, and the remaining <code>print</code> calls. All true, all at 50–100 small operations a second or rarer.</li>
+          <li><strong>Changing the per-update Soniox diagnostics.</strong> Writes are batched (50 events or 2 seconds, in WAL mode), and those rows are the measurement data for the relay decision. Revisit after that decision.</li>
+          <li><strong>More build targets (05B) before the Phase 03 seams settle.</strong></li>
+        </ul>
+      </section>
+
+      <section id="glossary" aria-labelledby="glossary-title">
+        <p class="eyebrow">Glossary</p>
+        <h2 id="glossary-title">Terms used in this plan.</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th scope="col">Term</th><th scope="col">Meaning</th></tr></thead>
+            <tbody>
+              <tr><td>ASR</td><td>Automatic speech recognition: turning audio into text.</td></tr>
+              <tr><td>Core ML</td><td>Apple's framework for running machine-learning models on the device, using the Neural Engine, GPU, or CPU.</td></tr>
+              <tr><td>FluidAudio</td><td>Open-source Swift package that runs speech models (recognition, voice activity detection, diarization) on-device through Core ML.</td></tr>
+              <tr><td>Diarization</td><td>Working out who spoke when, so captions can be split by speaker.</td></tr>
+              <tr><td>DSP</td><td>Digital signal processing: changing the audio itself, such as denoising or beamforming, before recognition.</td></tr>
+              <tr><td>VAD</td><td>Voice activity detection: deciding whether a stretch of audio contains speech.</td></tr>
+              <tr><td>PCM</td><td>Pulse-code modulation: plain, uncompressed audio samples.</td></tr>
+              <tr><td>Opus, FLAC</td><td>Audio codecs. Opus is lossy and small; FLAC is lossless. Both are options for sending audio to Soniox.</td></tr>
+              <tr><td>Ogg</td><td>A container format that wraps Opus packets into pages for streaming.</td></tr>
+              <tr><td>IOProc</td><td>A Core Audio callback that receives audio directly from a device, used here for every macOS input except the system default.</td></tr>
+              <tr><td>Main actor</td><td>Swift's name for the main thread's isolation domain, where all UI work runs. Work placed there competes with drawing and touch handling.</td></tr>
+              <tr><td>Volatile / finalized caption</td><td>A volatile caption is a recognizer's current guess and may be replaced; a finalized caption is fixed and appended to the transcript.</td></tr>
+              <tr><td>Keychain</td><td>Apple's encrypted credential store, where the Soniox key lives. Reading it is a call to a separate system process.</td></tr>
+              <tr><td>WAL</td><td>Write-ahead logging, a SQLite mode that makes frequent small writes cheap.</td></tr>
+              <tr><td>CI</td><td>Continuous integration: checks run automatically on a server for every change. Deferred for this project.</td></tr>
+            </tbody>
+          </table>
+        </div>
       </section>
 
       <section id="references" aria-labelledby="references-title">
@@ -467,6 +609,7 @@
           <li><a href="../Sources/SpeechPipeline/TranscriptionSource.swift">TranscriptionSource.swift</a>, <a href="../Sources/SpeechPipeline/SonioxTranscriptionSource.swift">SonioxTranscriptionSource.swift</a>, and <a href="../Sources/Networking/WebSocketTransport.swift">WebSocketTransport.swift</a> — existing provider and transport seams.</li>
           <li><a href="../Sources/Core/UserPreferences.swift">UserPreferences.swift</a>, <a href="../Sources/Core/ProviderCredentials.swift">ProviderCredentials.swift</a>, and <a href="../Sources/UI/PreferencesView.swift">PreferencesView.swift</a> — persisted settings and credential boundaries.</li>
           <li><a href="../Package.swift">Package.swift</a> and <a href="../Project.swift">Project.swift</a> — the two build descriptions that must remain aligned.</li>
+          <li><a href="code-quality-findings.md">December 2026 code-quality findings</a> — the report, its evaluation, and the independent analysis merged into Phase G and tasks 03A, 03D, 03B, 04B, and 04C.</li>
           <li><a href="eval-plan.md">Existing evaluation plan</a> — context for later experiments; revalidate its assumptions against the implementation rather than treating it as completed work.</li>
           <li><a href="https://realm.github.io/SwiftLint/cyclomatic_complexity.html">SwiftLint cyclomatic complexity</a> — built-in metric, warning/error thresholds, and rule behavior.</li>
           <li><a href="https://github.com/realm/SwiftLint#configuration">SwiftLint configuration</a> — explicit rule sets, baselines, strict mode, and reporting.</li>
@@ -477,7 +620,7 @@
       </section>
 
       <footer>
-        <p>Larmindon · Maintenance &amp; modularization plan · 18 September 2026<br>This document records proposed work and an audit snapshot. Update task status and validation evidence explicitly as individual changes are completed.</p>
+        <p>Larmindon · Maintenance &amp; modularization plan · 18 September 2026, revised 8 December 2026<br>This document records proposed work and an audit snapshot. Update task status and validation evidence explicitly as individual changes are completed.</p>
       </footer>
     </main>
   </div>
