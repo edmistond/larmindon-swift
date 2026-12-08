@@ -1,9 +1,11 @@
 import SwiftUI
 
 public struct CaptionDisplayView: View {
-    /// Finalized lines and the volatile tail are kept apart so a volatile update, which
-    /// arrives many times a second while someone is speaking, re-diffs only the tail.
-    /// Full scrollback is a feature — sessions run for hours and the transcript is copied
+    /// Finalized lines and the volatile tail are kept apart, but a volatile update, which
+    /// arrives several times a second while someone is speaking, still re-runs this body and
+    /// rebuilds the finalized `ForEach` collection: its cost grows with transcript length.
+    /// Task G5 in the maintenance plan isolates the finalized list so only the tail is
+    /// diffed. Full scrollback is a feature — sessions run for hours and the transcript is copied
     /// out afterward — so the finalized list is never trimmed, only left undisturbed.
     public let finalizedChunks: [TranscriptChunk]
     public let volatileCaptions: [VolatileCaption]
