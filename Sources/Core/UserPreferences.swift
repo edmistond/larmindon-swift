@@ -308,18 +308,63 @@ public enum TranscriptionSourceKind: String, CaseIterable, Identifiable {
     }
 }
 
+/// Which speech recognizer captions come from; the top-bar switch picks one directly.
+///
+/// The raw values predate providers, from when the switch was on-device versus server.
+/// UserDefaults and diagnostics store them, so they must never change. A new provider gets
+/// a new case and answers each capability below for itself: code outside this enum should
+/// ask a capability, never compare cases, so a new case cannot silently inherit another
+/// provider's behavior.
 public enum TranscriptionMode: String, CaseIterable, Identifiable, Codable, Sendable {
-    case onDevice
-    case server
+    /// Apple SpeechAnalyzer, on the device. Owns its own audio capture.
+    case appleSpeech = "onDevice"
+    /// Soniox real-time recognition, in the cloud.
+    case soniox = "server"
 
     public var id: String { rawValue }
 
     public var title: String {
         switch self {
-        case .onDevice:
+        case .appleSpeech:
             return "On-device"
-        case .server:
+        case .soniox:
             return "Soniox"
+        }
+    }
+
+    /// The name diagnostics record as `provider`.
+    public var diagnosticProviderID: String {
+        switch self {
+        case .appleSpeech: return "apple"
+        case .soniox: return "soniox"
+        }
+    }
+
+    /// Takes its audio from the session's shared capture rather than opening the
+    /// microphone itself.
+    public var consumesSessionAudio: Bool {
+        switch self {
+        case .appleSpeech: return false
+        case .soniox: return true
+        }
+    }
+
+    /// Sends results even while nobody is speaking, so a long gap in results means the
+    /// recognizer has stalled rather than that the room is quiet. Soniox sends a transcript
+    /// update about once a second regardless; SpeechAnalyzer reports only when it hears
+    /// speech.
+    public var reportsResultsDuringSilence: Bool {
+        switch self {
+        case .appleSpeech: return false
+        case .soniox: return true
+        }
+    }
+
+    /// Needs an API key in the Keychain before it can start.
+    public var requiresCredential: Bool {
+        switch self {
+        case .appleSpeech: return false
+        case .soniox: return true
         }
     }
 }

@@ -41,19 +41,19 @@ final class CaptionLaunchTests: XCTestCase {
             modes.append(mode)
             return source
         }
-        XCTAssertTrue(session.startIfIdle(mode: .server))
+        XCTAssertTrue(session.startIfIdle(mode: .soniox))
         // No suspension: verifies the window before performStart sets isRunning.
-        XCTAssertFalse(session.startIfIdle(mode: .onDevice))
-        await waitUntil { session.activeMode == .server }
-        XCTAssertFalse(session.startIfIdle(mode: .onDevice))
-        XCTAssertEqual(session.requestedMode, .server)
-        XCTAssertEqual(modes, [.server])
+        XCTAssertFalse(session.startIfIdle(mode: .appleSpeech))
+        await waitUntil { session.activeMode == .soniox }
+        XCTAssertFalse(session.startIfIdle(mode: .appleSpeech))
+        XCTAssertEqual(session.requestedMode, .soniox)
+        XCTAssertEqual(modes, [.soniox])
         XCTAssertEqual(source.starts, 1)
         XCTAssertEqual(source.stops, 0)
         await session.stop()
         XCTAssertTrue(session.canStartIfIdle)
-        XCTAssertTrue(session.startIfIdle(mode: .onDevice))
-        await waitUntil { session.activeMode == .onDevice }
+        XCTAssertTrue(session.startIfIdle(mode: .appleSpeech))
+        await waitUntil { session.activeMode == .appleSpeech }
         XCTAssertEqual(source.starts, 2)
         await session.stop()
     }
@@ -63,13 +63,13 @@ final class CaptionLaunchTests: XCTestCase {
         session.sourceFactory = { _, _ in
             throw TranscriptionSourceError.unavailable("Missing test credential")
         }
-        XCTAssertTrue(session.startIfIdle(mode: .server))
+        XCTAssertTrue(session.startIfIdle(mode: .soniox))
         await waitUntil { session.canStartIfIdle && session.lastError != nil }
         XCTAssertTrue(session.lastError?.contains("Missing test credential") == true)
         let source = Source()
         session.sourceFactory = { _, _ in source }
-        XCTAssertTrue(session.startIfIdle(mode: .server))
-        await waitUntil { session.activeMode == .server }
+        XCTAssertTrue(session.startIfIdle(mode: .soniox))
+        await waitUntil { session.activeMode == .soniox }
         XCTAssertNil(session.lastError)
         await session.stop()
     }
@@ -81,8 +81,8 @@ final class CaptionLaunchTests: XCTestCase {
         session.routeManager.onAudioInterruption?(.began)
         session.store.isRunning = false
         XCTAssertTrue(session.isInterrupted)
-        XCTAssertFalse(session.startIfIdle(mode: .server))
-        XCTAssertEqual(session.requestedMode, .onDevice)
+        XCTAssertFalse(session.startIfIdle(mode: .soniox))
+        XCTAssertEqual(session.requestedMode, .appleSpeech)
         await session.stop()
     }
     #endif

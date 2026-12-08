@@ -46,7 +46,7 @@ struct CaptureStatusTracker {
     private(set) var status: CaptureStatus = .stopped
     private var statusSince: Instant?
     private var isRunning = false
-    private var mode: TranscriptionMode = .onDevice
+    private var mode: TranscriptionMode = .appleSpeech
     private var captureStartedAt: Instant?
     private var lastAudibleAt: Instant?
     private var audibleRunStartedAt: Instant?
@@ -62,15 +62,15 @@ struct CaptureStatusTracker {
 
     /// Whether a result proves the recognizer is alive, which differs by provider.
     ///
-    /// Soniox sends a transcript update about once a second even in silence, so in server
-    /// mode any ordinary result is a heartbeat. SpeechAnalyzer reports only when it hears
-    /// speech, so on-device only results that carry words count.
+    /// For a provider that reports during silence (Soniox), any ordinary result is a
+    /// heartbeat. One that reports only when it hears speech (SpeechAnalyzer) proves itself
+    /// only with results that carry words.
     static func isRecognizerActivity(_ result: CaptionResult, mode: TranscriptionMode) -> Bool {
         switch result {
         case .failure, .connectionInterrupted, .connectionRestored:
             return false
         case .volatile, .finalized, .volatileSegments, .finalizedSegments:
-            return mode == .server || result.carriesTranscription
+            return mode.reportsResultsDuringSilence || result.carriesTranscription
         }
     }
 
@@ -136,7 +136,7 @@ struct CaptureStatusTracker {
             // Activity from before the drop says nothing about the new connection, so a
             // restored connection stays stalled until it sends something itself.
             lastRecognizerActivityAt = nil
-            isAwaitingRecognizerAfterReconnect = isRunning && mode == .server
+            isAwaitingRecognizerAfterReconnect = isRunning && mode.reportsResultsDuringSilence
         }
         _ = evaluate(at: now)
     }
@@ -182,7 +182,7 @@ struct CaptureStatusTracker {
     /// when it hears speech, so on-device a long gap between results is a quiet room, not a
     /// broken recognizer; it falls back to Listening instead.
     private func isServerStalled(audibleSince: Instant, at now: Instant) -> Bool {
-        guard mode == .server, let captureStartedAt else { return false }
+        guard mode.reportsResultsDuringSilence, let captureStartedAt else { return false }
         let quietSince = max(
             audibleSince,
             lastRecognizerActivityAt ?? captureStartedAt,

@@ -133,8 +133,8 @@ final class CaptionSessionRestartTests: XCTestCase {
         let stop = Task { await session.stop() }
         await waitUntil { source.stopCount == 1 }
         XCTAssertFalse(session.store.isRunning)
-        XCTAssertFalse(session.startIfIdle(mode: .server))
-        XCTAssertEqual(session.requestedMode, .onDevice)
+        XCTAssertFalse(session.startIfIdle(mode: .soniox))
+        XCTAssertEqual(session.requestedMode, .appleSpeech)
         source.finish()
         await stop.value
         XCTAssertTrue(session.canStartIfIdle)

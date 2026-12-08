@@ -18,12 +18,12 @@ final class SonioxLaunchTests: XCTestCase {
         for encoding in SonioxAudioEncoding.allCases {
             let session = CaptionSession(
                 selectedSourceKind: .live,
-                requestedMode: .server,
+                requestedMode: .soniox,
                 sonioxAudioEncoding: encoding,
                 diagnostics: DiagnosticRecorder(capacity: 100),
                 credentialStore: StubCredentials()
             )
-            XCTAssertTrue(session.startIfIdle(mode: .server))
+            XCTAssertTrue(session.startIfIdle(mode: .soniox))
             let deadline = ContinuousClock.now + .seconds(5)
             while session.lastError == nil, !session.store.isRunning, ContinuousClock.now < deadline {
                 try? await Task.sleep(for: .milliseconds(10))

@@ -31,7 +31,7 @@ public struct LarmindonRootView: View {
     @AppStorage(ThemePreference.darkThemeStorageKey)
     private var darkThemeRaw = ThemePreference.defaultDarkTheme.rawValue
     @AppStorage(TranscriptionPreference.modeStorageKey)
-    private var transcriptionModeRaw = TranscriptionMode.onDevice.rawValue
+    private var transcriptionModeRaw = TranscriptionMode.appleSpeech.rawValue
     @AppStorage("vadSensitivity") private var vadSensitivityRaw = VADSensitivity.medium.rawValue
     @AppStorage(AudioCaptureBufferFrames.storageKey) private var audioBufferFrameCount = AudioCaptureBufferFrames
         .defaultValue
@@ -395,7 +395,7 @@ public struct LarmindonRootView: View {
     }
 
     private var transcriptionMode: TranscriptionMode {
-        TranscriptionMode(rawValue: transcriptionModeRaw) ?? .onDevice
+        TranscriptionMode(rawValue: transcriptionModeRaw) ?? .appleSpeech
     }
 
     private var accent: Color {
@@ -403,7 +403,7 @@ public struct LarmindonRootView: View {
     }
 
     private var isSelectedModeConfigured: Bool {
-        transcriptionMode != .server || hasSonioxCredential
+        !transcriptionMode.requiresCredential || hasSonioxCredential
     }
 
     private var vadSensitivity: VADSensitivity {
@@ -449,13 +449,13 @@ extension TranscriptionMode {
     /// SF Symbol for the mode switch: this device for on-device, a cloud for server.
     var symbolName: String {
         switch self {
-        case .onDevice:
+        case .appleSpeech:
             #if os(macOS)
             return "macbook.gen2"
             #else
             return "iphone.gen3"
             #endif
-        case .server:
+        case .soniox:
             return "cloud"
         }
     }

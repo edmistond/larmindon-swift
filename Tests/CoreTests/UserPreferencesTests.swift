@@ -3,6 +3,16 @@ import XCTest
 @testable import LarmindonKit
 
 final class UserPreferencesTests: XCTestCase {
+    /// UserDefaults and diagnostics hold these strings from before providers had names.
+    func testTranscriptionModeStoredValuesNeverChange() {
+        XCTAssertEqual(TranscriptionMode(rawValue: "onDevice"), .appleSpeech)
+        XCTAssertEqual(TranscriptionMode(rawValue: "server"), .soniox)
+        XCTAssertEqual(TranscriptionMode.appleSpeech.rawValue, "onDevice")
+        XCTAssertEqual(TranscriptionMode.soniox.rawValue, "server")
+        XCTAssertEqual(TranscriptionMode.appleSpeech.diagnosticProviderID, "apple")
+        XCTAssertEqual(TranscriptionMode.soniox.diagnosticProviderID, "soniox")
+    }
+
     func testEveryThemeHasSixSpeakerAccents() {
         for theme in AppTheme.allCases {
             XCTAssertEqual(theme.palette.speakerAccents.count, 6, "\(theme) should have 6 speaker accents")

@@ -118,7 +118,7 @@ public final class CaptionSession {
         store: CaptionStore = CaptionStore(),
         routeManager: AudioRouteManager = AudioRouteManager(),
         selectedSourceKind: TranscriptionSourceKind = .live,
-        requestedMode: TranscriptionMode = .onDevice,
+        requestedMode: TranscriptionMode = .appleSpeech,
         vadSensitivity: VADSensitivity = .medium,
         audioBufferFrameCount: Int = AudioCaptureBufferFrames.defaultValue,
         voiceProcessingEnabled: Bool = VoiceProcessingPreference.defaultValue,
@@ -348,7 +348,7 @@ public final class CaptionSession {
             }
 
             guard generation == transitionGeneration, !Task.isCancelled else { return }
-            if sourceKind == .live, mode == .server,
+            if sourceKind == .live, mode.consumesSessionAudio,
                 let sonioxSource = source as? SonioxTranscriptionSource
             {
                 let capture = AudioCaptureSession(
@@ -409,8 +409,7 @@ public final class CaptionSession {
                 name: "transcription_running",
                 fields: [
                     "active_mode": mode.rawValue,
-                    "provider":
-                        activeServerProvider?.rawValue ?? "apple",
+                    "provider": mode.diagnosticProviderID,
                 ]
             )
         } catch {
@@ -724,7 +723,7 @@ public final class CaptionSession {
             return FakeTranscriptionSource()
         case .live:
             switch mode {
-            case .onDevice:
+            case .appleSpeech:
                 return LiveSpeechAnalyzerTranscriptionSource(
                     sensitivity: vadSensitivity,
                     inputDeviceID: routeManager.preferredInputDeviceID,
@@ -732,7 +731,7 @@ public final class CaptionSession {
                     voiceProcessingEnabled: requestedVoiceProcessingEnabled,
                     profanityFilterEnabled: profanityFilterEnabled
                 )
-            case .server:
+            case .soniox:
                 guard
                     let key = try credentialStore.credential(
                         for: .soniox

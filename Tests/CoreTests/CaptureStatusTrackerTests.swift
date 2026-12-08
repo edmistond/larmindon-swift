@@ -36,14 +36,14 @@ final class CaptureStatusTrackerTests: XCTestCase {
     func testStartIsStartingAndStopIsImmediate() {
         var tracker = CaptureStatusTracker()
         XCTAssertEqual(tracker.status, .stopped)
-        tracker.start(mode: .onDevice, at: at(0))
+        tracker.start(mode: .appleSpeech, at: at(0))
         XCTAssertEqual(tracker.status, .starting)
         tracker.stop(at: at(0.1))
         XCTAssertEqual(tracker.status, .stopped)
     }
 
     func testStopIsImmediateEvenWithinTheDwell() {
-        var tracker = running(.onDevice)
+        var tracker = running(.appleSpeech)
         tracker.recognizerActivity(at: at(0.5))
         XCTAssertEqual(tracker.evaluate(at: at(0.5)), .captioning)
         tracker.stop(at: at(0.6))
@@ -60,13 +60,13 @@ final class CaptureStatusTrackerTests: XCTestCase {
     // MARK: No audio
 
     func testNoAudioAfterTwoSecondsWithNoBuffers() {
-        var tracker = running(.onDevice)
+        var tracker = running(.appleSpeech)
         XCTAssertEqual(tracker.evaluate(at: at(1.9)), .starting)
         XCTAssertEqual(tracker.evaluate(at: at(2.0)), .noAudio)
     }
 
     func testOnlySilentBuffersIsNoAudio() {
-        var tracker = running(.onDevice)
+        var tracker = running(.appleSpeech)
         feedAudio(&tracker, from: 0, to: 1.9, silent: true)
         XCTAssertEqual(tracker.status, .starting)
         feedAudio(&tracker, from: 1.9, to: 2.1, silent: true)
@@ -75,7 +75,7 @@ final class CaptureStatusTrackerTests: XCTestCase {
 
     func testNoAudioClockWaitsForCaptureToBeRunning() {
         var tracker = CaptureStatusTracker()
-        tracker.start(mode: .onDevice, at: at(0))
+        tracker.start(mode: .appleSpeech, at: at(0))
         // A slow model load is still Starting, not a dead input.
         XCTAssertEqual(tracker.evaluate(at: at(5)), .starting)
         tracker.captureDidStart(at: at(5))
@@ -84,7 +84,7 @@ final class CaptureStatusTrackerTests: XCTestCase {
     }
 
     func testAudioStoppingMidSessionIsNoAudioAfterTwoSeconds() {
-        var tracker = running(.onDevice)
+        var tracker = running(.appleSpeech)
         feedAudio(&tracker, from: 0, to: 5)
         XCTAssertEqual(tracker.status, .listening)
         XCTAssertEqual(tracker.evaluate(at: at(6.85)), .listening)
@@ -93,7 +93,7 @@ final class CaptureStatusTrackerTests: XCTestCase {
 
     func testNoAudioTakesPriorityOverServerHeartbeats() {
         // Soniox keeps sending updates while it is fed digital silence.
-        var tracker = running(.server)
+        var tracker = running(.soniox)
         var time = 0.0
         while time < 3 {
             tracker.audioArrived(silent: true, at: at(time))
@@ -108,7 +108,7 @@ final class CaptureStatusTrackerTests: XCTestCase {
     // MARK: Listening
 
     func testListeningAfterOneSecondOfAudibleAudio() {
-        var tracker = running(.onDevice)
+        var tracker = running(.appleSpeech)
         feedAudio(&tracker, from: 0, to: 0.95)
         XCTAssertEqual(tracker.status, .starting)
         feedAudio(&tracker, from: 1.0, to: 1.05)
@@ -116,7 +116,7 @@ final class CaptureStatusTrackerTests: XCTestCase {
     }
 
     func testSilentBufferRestartsTheAudibleRun() {
-        var tracker = running(.onDevice)
+        var tracker = running(.appleSpeech)
         feedAudio(&tracker, from: 0, to: 0.8)
         tracker.audioArrived(silent: true, at: at(0.8))
         feedAudio(&tracker, from: 0.9, to: 1.85)
@@ -126,7 +126,7 @@ final class CaptureStatusTrackerTests: XCTestCase {
     }
 
     func testAudioReturningAfterNoAudioNeedsOneSecondAndTheDwell() {
-        var tracker = running(.onDevice)
+        var tracker = running(.appleSpeech)
         XCTAssertEqual(tracker.evaluate(at: at(2)), .noAudio)
         feedAudio(&tracker, from: 2.5, to: 3.45)
         XCTAssertEqual(tracker.status, .noAudio)
@@ -140,14 +140,14 @@ final class CaptureStatusTrackerTests: XCTestCase {
     // MARK: Captioning
 
     func testRecognizerActivityFromStartingIsImmediate() {
-        var tracker = running(.onDevice)
+        var tracker = running(.appleSpeech)
         tracker.audioArrived(silent: false, at: at(0.2))
         tracker.received(.volatile("hello"), at: at(0.3))
         XCTAssertEqual(tracker.evaluate(at: at(0.3)), .captioning)
     }
 
     func testOnDeviceCaptioningFallsBackToListeningAfterTenQuietSeconds() {
-        var tracker = running(.onDevice)
+        var tracker = running(.appleSpeech)
         feedAudio(&tracker, from: 0, to: 2)
         tracker.received(.finalized("hello"), at: at(2))
         XCTAssertEqual(tracker.evaluate(at: at(2)), .listening, "dwell holds Listening")
@@ -159,7 +159,7 @@ final class CaptureStatusTrackerTests: XCTestCase {
 
     func testOnDeviceNeverStallsWhenResultsGoQuiet() {
         // SpeechAnalyzer reports only on speech: a long quiet stretch is not a stall.
-        var tracker = running(.onDevice)
+        var tracker = running(.appleSpeech)
         feedAudio(&tracker, from: 0, to: 0.5)
         tracker.received(.volatile("hello"), at: at(0.5))
         feedAudio(&tracker, from: 0.5, to: 120)
@@ -167,7 +167,7 @@ final class CaptureStatusTrackerTests: XCTestCase {
     }
 
     func testOnDeviceIgnoresResultsWithoutWords() {
-        var tracker = running(.onDevice)
+        var tracker = running(.appleSpeech)
         feedAudio(&tracker, from: 0, to: 1.5)
         tracker.received(.volatile("  "), at: at(1.5))
         tracker.received(.volatileSegments([]), at: at(1.5))
@@ -178,11 +178,11 @@ final class CaptureStatusTrackerTests: XCTestCase {
     func testActivityClassificationByMode() {
         let words = CaptionResult.volatile("hi")
         let empty = CaptionResult.volatileSegments([])
-        XCTAssertTrue(CaptureStatusTracker.isRecognizerActivity(words, mode: .onDevice))
-        XCTAssertFalse(CaptureStatusTracker.isRecognizerActivity(empty, mode: .onDevice))
-        XCTAssertTrue(CaptureStatusTracker.isRecognizerActivity(words, mode: .server))
-        XCTAssertTrue(CaptureStatusTracker.isRecognizerActivity(empty, mode: .server))
-        for mode in [TranscriptionMode.onDevice, .server] {
+        XCTAssertTrue(CaptureStatusTracker.isRecognizerActivity(words, mode: .appleSpeech))
+        XCTAssertFalse(CaptureStatusTracker.isRecognizerActivity(empty, mode: .appleSpeech))
+        XCTAssertTrue(CaptureStatusTracker.isRecognizerActivity(words, mode: .soniox))
+        XCTAssertTrue(CaptureStatusTracker.isRecognizerActivity(empty, mode: .soniox))
+        for mode in [TranscriptionMode.appleSpeech, .soniox] {
             XCTAssertFalse(CaptureStatusTracker.isRecognizerActivity(.failure("x"), mode: mode))
             XCTAssertFalse(
                 CaptureStatusTracker.isRecognizerActivity(.connectionInterrupted("x"), mode: mode))
@@ -193,7 +193,7 @@ final class CaptureStatusTrackerTests: XCTestCase {
     // MARK: Server stall
 
     func testServerHeartbeatsKeepCaptioningInSilence() {
-        var tracker = running(.server)
+        var tracker = running(.soniox)
         var time = 0.0
         while time < 60 {
             tracker.audioArrived(silent: false, at: at(time))
@@ -207,7 +207,7 @@ final class CaptureStatusTrackerTests: XCTestCase {
     }
 
     func testServerStallsAfterTenSecondsOfAudioWithoutActivity() {
-        var tracker = running(.server)
+        var tracker = running(.soniox)
         feedAudio(&tracker, from: 0, to: 9.95)
         XCTAssertEqual(tracker.status, .listening)
         feedAudio(&tracker, from: 10, to: 10.05)
@@ -215,7 +215,7 @@ final class CaptureStatusTrackerTests: XCTestCase {
     }
 
     func testServerCaptioningGoesQuietToStalledNotListening() {
-        var tracker = running(.server)
+        var tracker = running(.soniox)
         feedAudio(&tracker, from: 0, to: 0.5)
         tracker.received(.volatileSegments([]), at: at(0.5))
         feedAudio(&tracker, from: 0.5, to: 10.45)
@@ -232,14 +232,14 @@ final class CaptureStatusTrackerTests: XCTestCase {
     }
 
     func testServerDoesNotStallWithoutAudio() {
-        var tracker = running(.server)
+        var tracker = running(.soniox)
         XCTAssertEqual(tracker.evaluate(at: at(30)), .noAudio)
     }
 
     // MARK: Dwell
 
     func testDwellDelaysListeningToCaptioning() {
-        var tracker = running(.onDevice)
+        var tracker = running(.appleSpeech)
         feedAudio(&tracker, from: 0, to: 1.05)
         XCTAssertEqual(tracker.status, .listening)  // entered at 1.0
         tracker.received(.volatile("hi"), at: at(1.5))
@@ -252,7 +252,7 @@ final class CaptureStatusTrackerTests: XCTestCase {
     // MARK: Reconnect and interruption
 
     func testReconnectStallsImmediatelyAndHoldsUntilFreshActivity() {
-        var tracker = running(.server)
+        var tracker = running(.soniox)
         feedAudio(&tracker, from: 0, to: 0.5)
         tracker.received(.volatileSegments([]), at: at(0.5))
         feedAudio(&tracker, from: 0.5, to: 1)
@@ -273,7 +273,7 @@ final class CaptureStatusTrackerTests: XCTestCase {
     }
 
     func testReconnectThenHeartbeatIsCaptioning() {
-        var tracker = running(.server)
+        var tracker = running(.soniox)
         feedAudio(&tracker, from: 0, to: 3)
         tracker.setConnectionState(reconnecting: true, interrupted: false, at: at(3))
         feedAudio(&tracker, from: 3, to: 6)
@@ -283,7 +283,7 @@ final class CaptureStatusTrackerTests: XCTestCase {
     }
 
     func testInterruptionHoldsStalledAcrossRecoveryRestart() {
-        var tracker = running(.onDevice)
+        var tracker = running(.appleSpeech)
         feedAudio(&tracker, from: 0, to: 3)
         XCTAssertEqual(tracker.status, .listening)
 
@@ -293,7 +293,7 @@ final class CaptureStatusTrackerTests: XCTestCase {
         // Recovery stops and starts as one motion; neither shows through.
         tracker.stop(at: at(3.1))
         XCTAssertEqual(tracker.status, .stalled)
-        tracker.start(mode: .onDevice, at: at(3.2))
+        tracker.start(mode: .appleSpeech, at: at(3.2))
         XCTAssertEqual(tracker.status, .stalled)
         tracker.captureDidStart(at: at(3.3))
         feedAudio(&tracker, from: 3.3, to: 5)
@@ -304,7 +304,7 @@ final class CaptureStatusTrackerTests: XCTestCase {
     }
 
     func testInterruptionEndingWhileStoppedIsStopped() {
-        var tracker = running(.onDevice)
+        var tracker = running(.appleSpeech)
         tracker.setConnectionState(reconnecting: false, interrupted: true, at: at(1))
         tracker.stop(at: at(1.5))
         XCTAssertEqual(tracker.status, .stalled)
@@ -385,7 +385,7 @@ final class CaptionSessionCaptureStatusTests: XCTestCase {
     }
 
     func testTickMovesStartingToNoAudioAndStopIsImmediate() async {
-        let (session, _) = await runningSession(mode: .onDevice)
+        let (session, _) = await runningSession(mode: .appleSpeech)
         XCTAssertEqual(session.captureStatus, .starting)
         await tick()
         XCTAssertEqual(session.captureStatus, .starting)
@@ -397,7 +397,7 @@ final class CaptionSessionCaptureStatusTests: XCTestCase {
     }
 
     func testServerReconnectStallsUntilTheProviderSpeaksAgain() async {
-        let (session, source) = await runningSession(mode: .server)
+        let (session, source) = await runningSession(mode: .soniox)
         source.resultContinuation.yield(.volatileSegments([]))
         await waitUntil { session.captureStatus == .captioning }
 
