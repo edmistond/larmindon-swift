@@ -548,6 +548,7 @@ public final class CaptionSession {
         activeSource = nil
         processingTask = nil
         captionLog = nil
+        if isRecording { AudioRecordingStore.activeFolder = nil }
         isRecording = false
         await CaptionSessionTeardown.stopLocalResources(capture: capture, source: source) {
             routeManager.releaseAudioSession()
@@ -1029,6 +1030,7 @@ public final class CaptionSession {
             }
             captionLog = RecordingCaptionLog(folder: recorder.folder, startedAt: .now)
             isRecording = true
+            AudioRecordingStore.activeFolder = recorder.folder
         }
         try await audioSource.start(audioFrames: processing.frames)
         guard generation == transitionGeneration, !Task.isCancelled else {

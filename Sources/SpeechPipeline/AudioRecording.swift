@@ -17,6 +17,10 @@ public enum AudioRecordingStore {
         #endif
     }
 
+    /// The folder the running session is writing, so the Recordings list doesn't offer to
+    /// delete or share it mid-write.
+    @MainActor public internal(set) static var activeFolder: URL?
+
     /// A new, unique folder name: the start time to the millisecond, then the provider.
     static func folderName(startedAt: Date, provider: TranscriptionMode) -> String {
         let formatter = DateFormatter()
@@ -64,10 +68,21 @@ struct AudioRecordingMetadata: Codable, Equatable, Sendable {
     var writeFailures = 0
     var durationSeconds = 0.0
 
+    static func write(_ metadata: AudioRecordingMetadata, to folder: URL) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(metadata).write(to: folder.appending(path: "recording.json"), options: .atomic)
+    }
+
+    private static let timestampStyle = Date.ISO8601FormatStyle.iso8601
+        .year().month().day().time(includingFractionalSeconds: true).timeZone(separator: .omitted)
+
     static func timestamp(_ date: Date) -> String {
-        date.formatted(
-            .iso8601.year().month().day().time(includingFractionalSeconds: true).timeZone(separator: .omitted)
-        )
+        date.formatted(timestampStyle)
+    }
+
+    static func date(fromTimestamp timestamp: String) -> Date? {
+        try? timestampStyle.parse(timestamp)
     }
 }
 
@@ -201,9 +216,7 @@ actor AudioRecordingWriter {
     }
 
     private static func write(_ metadata: AudioRecordingMetadata, to folder: URL) throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(metadata).write(to: folder.appending(path: "recording.json"), options: .atomic)
+        try AudioRecordingMetadata.write(metadata, to: folder)
     }
 }
 

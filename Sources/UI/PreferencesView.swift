@@ -29,6 +29,7 @@ public struct PreferencesView: View {
     @AppStorage(SonioxFLACSampleRate.storageKey)
     private var sonioxFLACSampleRateRaw = SonioxFLACSampleRate.defaultValue.rawValue
 
+    @State private var isShowingRecordings = false
     @State private var sonioxAPIKey = ""
     @State private var sonioxCredential = CredentialReadiness.missing
     @State private var credentialMessage: String?
@@ -121,6 +122,7 @@ public struct PreferencesView: View {
                 Text(recordingFootnote)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                Button("Saved Recordings…") { isShowingRecordings = true }
             }
 
             Section("Soniox") {
@@ -200,6 +202,9 @@ public struct PreferencesView: View {
             }
         }
         .formStyle(.grouped)
+        .sheet(isPresented: $isShowingRecordings) {
+            RecordingsView()
+        }
         .onAppear {
             normalizeAudioBufferFrameCount()
             refreshCredentialState()

@@ -318,7 +318,7 @@ public actor DiagnosticRecorder {
     /// option, which is the Foundation-native way to archive a directory without pulling in
     /// a compression dependency.
     public func makeExportBundle(transcript: String?) async throws -> URL {
-        try Self.zipDirectory(await makeExportDirectory(transcript: transcript))
+        try FolderArchive.zip(await makeExportDirectory(transcript: transcript))
     }
 
     /// Stages the bundle contents. Split from the zip step so tests can assert on what goes
@@ -416,37 +416,6 @@ public actor DiagnosticRecorder {
         }
 
         return root
-    }
-
-    /// Archives a directory using `NSFileCoordinator`'s `.forUploading` option, which hands
-    /// back a temporary zip. The zip is copied somewhere stable before the closure returns,
-    /// because the coordinator deletes its temporary copy immediately afterward.
-    private static func zipDirectory(_ directory: URL) throws -> URL {
-        let destination = FileManager.default.temporaryDirectory
-            .appendingPathComponent(directory.lastPathComponent)
-            .appendingPathExtension("zip")
-
-        if FileManager.default.fileExists(atPath: destination.path) {
-            try FileManager.default.removeItem(at: destination)
-        }
-
-        var coordinatorError: NSError?
-        var copyError: Error?
-        NSFileCoordinator().coordinate(
-            readingItemAt: directory,
-            options: [.forUploading],
-            error: &coordinatorError
-        ) { temporaryZip in
-            do {
-                try FileManager.default.copyItem(at: temporaryZip, to: destination)
-            } catch {
-                copyError = error
-            }
-        }
-
-        if let coordinatorError { throw coordinatorError }
-        if let copyError { throw copyError }
-        return destination
     }
 
     private static func bundleValue(_ key: String) -> String {
