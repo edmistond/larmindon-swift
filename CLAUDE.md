@@ -68,16 +68,23 @@ For macOS use `-scheme Larmindon-macOS`. If `Project.swift` changes, regenerate 
 
 ## Architecture notes
 
-- **Settings** persist via SwiftUI `@AppStorage` (UserDefaults). Keys are duplicated as string
-  literals across `PreferencesView` (the settings UI) and `LarmindonRootView` (reads them to
-  start a session). Constants/enums live in `Sources/Core/UserPreferences.swift`.
-- **Capture settings take effect at session start**, not live. `LarmindonRootView` reads the
-  `@AppStorage` values and passes them into `CaptionSession.start(...)`, which stores them and
-  forwards to `makeSource(...)` → `LiveSpeechAnalyzerTranscriptionSource`. Changing a capture
-  setting mid-session requires Stop → Start to apply. Follow this pattern for new settings.
+- **Settings** persist via SwiftUI `@AppStorage` (UserDefaults). Every key and default lives
+  beside its type in `Sources/Core/UserPreferences.swift`; views use those constants, never
+  string literals.
+- **Session settings take effect at Start**, not live. `LarmindonRootView` calls
+  `session.startIfIdle(kind:settings: .load())`; `SessionSettings`
+  (`Sources/Core/SessionSettings.swift`) reads one snapshot from UserDefaults, grouped as
+  provider, capture, and per-provider settings. Changing one mid-session requires
+  Stop → Start. To add a setting: key and default in `UserPreferences.swift`, a field in the
+  right `SessionSettings` group plus its line in `load(from:)`, the Settings control, and a
+  `SessionSettingsTests` case. The nine-argument `start(...)` is a compatibility adapter.
+- **Providers** are the cases of `TranscriptionMode` (`appleSpeech`, `soniox`; stored raw
+  values `onDevice`/`server` must never change). Code outside the enum asks its capability
+  properties (`consumesSessionAudio`, `reportsResultsDuringSilence`, `requiresCredential`,
+  `credentialAccount`) and never compares cases.
 - `CaptionSession` (`@MainActor @Observable`) owns the active `TranscriptionSource`
-  (`live` = `LiveSpeechAnalyzerTranscriptionSource`, `fake` = `FakeTranscriptionSource`),
-  the `CaptionStore`, and the `AudioRouteManager`.
+  (`live` = `LiveSpeechAnalyzerTranscriptionSource` or `SonioxTranscriptionSource`,
+  `fake` = `FakeTranscriptionSource`), the `CaptionStore`, and the `AudioRouteManager`.
 
 ### macOS audio capture — don't undo these
 

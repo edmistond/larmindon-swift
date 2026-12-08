@@ -383,12 +383,34 @@ public enum TranscriptionMode: String, CaseIterable, Identifiable, Codable, Send
 
 public enum TranscriptionPreference {
     public static let modeStorageKey = "transcriptionMode"
+    public static let defaultMode = TranscriptionMode.appleSpeech
 }
 
-public enum VADSensitivity: String, CaseIterable, Identifiable {
+public enum CaptionTextPreference {
+    public static let fontSizeStorageKey = "captionFontSize"
+    public static let fontSizeRange: ClosedRange<Double> = 20...72
+    public static let defaultFontSize: Double = {
+        #if os(macOS)
+        return 30
+        #else
+        return 34
+        #endif
+    }()
+}
+
+/// Apple on-device results only; Soniox is not filtered.
+public enum ProfanityFilterPreference {
+    public static let storageKey = "profanityFilterEnabled"
+    public static let defaultValue = false
+}
+
+public enum VADSensitivity: String, CaseIterable, Identifiable, Sendable {
     case low
     case medium
     case high
+
+    public static let storageKey = "vadSensitivity"
+    public static let defaultValue = VADSensitivity.medium
 
     public var id: String { rawValue }
 

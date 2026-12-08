@@ -1,7 +1,8 @@
 import SwiftUI
 
 public struct PreferencesView: View {
-    @AppStorage("captionFontSize") private var captionFontSize = defaultCaptionFontSize
+    @AppStorage(CaptionTextPreference.fontSizeStorageKey)
+    private var captionFontSize = CaptionTextPreference.defaultFontSize
     @AppStorage(ThemePreference.modeStorageKey)
     private var themeSelectionModeRaw = ThemePreference.defaultMode.rawValue
     @AppStorage(ThemePreference.fixedThemeStorageKey)
@@ -10,12 +11,13 @@ public struct PreferencesView: View {
     private var lightThemeRaw = ThemePreference.defaultLightTheme.rawValue
     @AppStorage(ThemePreference.darkThemeStorageKey)
     private var darkThemeRaw = ThemePreference.defaultDarkTheme.rawValue
-    @AppStorage("vadSensitivity") private var vadSensitivityRaw = VADSensitivity.medium.rawValue
+    @AppStorage(VADSensitivity.storageKey) private var vadSensitivityRaw = VADSensitivity.defaultValue.rawValue
     @AppStorage(AudioCaptureBufferFrames.storageKey) private var audioBufferFrameCount = AudioCaptureBufferFrames
         .defaultValue
     @AppStorage(VoiceProcessingPreference.storageKey)
     private var voiceProcessingEnabled = VoiceProcessingPreference.defaultValue
-    @AppStorage("profanityFilterEnabled") private var profanityFilterEnabled = false
+    @AppStorage(ProfanityFilterPreference.storageKey)
+    private var profanityFilterEnabled = ProfanityFilterPreference.defaultValue
     @AppStorage(SonioxAudioEncoding.storageKey)
     private var sonioxAudioEncodingRaw = SonioxAudioEncoding.defaultValue.rawValue
     @AppStorage(SonioxOpusBitRate.storageKey)
@@ -37,7 +39,7 @@ public struct PreferencesView: View {
             Section("Caption Text") {
                 HStack {
                     Text("Font size")
-                    Slider(value: $captionFontSize, in: 20...72, step: 1)
+                    Slider(value: $captionFontSize, in: CaptionTextPreference.fontSizeRange, step: 1)
                     Text("\(Int(captionFontSize))")
                         .monospacedDigit()
                         .frame(width: 36, alignment: .trailing)
@@ -253,14 +255,6 @@ public struct PreferencesView: View {
         }
     }
 }
-
-private let defaultCaptionFontSize: Double = {
-    #if os(macOS)
-    return 30
-    #else
-    return 34
-    #endif
-}()
 
 #Preview {
     PreferencesView()

@@ -11,14 +11,23 @@ public final class CaptionSession {
     public let diagnostics: DiagnosticRecorder
 
     public private(set) var selectedSourceKind: TranscriptionSourceKind
-    public private(set) var requestedMode: TranscriptionMode
+    /// The settings the next Start uses, updated by each Start and by `requestMode` and
+    /// `setVoiceProcessingPreference`. Running sessions keep what they started with.
+    public private(set) var settings: SessionSettings
+    public private(set) var requestedMode: TranscriptionMode {
+        get { settings.provider }
+        set { settings.provider = newValue }
+    }
     public private(set) var activeMode: TranscriptionMode?
     public private(set) var speechAnalyzerState = "Idle"
     public private(set) var lastError: String?
     public private(set) var lastVolatileResult: String = ""
     public private(set) var audioLevels = AudioLevelSnapshot()
     public private(set) var activeAudioBufferFrameCount: Int?
-    public private(set) var requestedVoiceProcessingEnabled: Bool
+    public private(set) var requestedVoiceProcessingEnabled: Bool {
+        get { settings.capture.voiceProcessingEnabled }
+        set { settings.capture.voiceProcessingEnabled = newValue }
+    }
     public private(set) var activeVoiceProcessingEnabled: Bool?
     public private(set) var microphoneConfiguration = MicrophoneCaptureConfiguration()
     public private(set) var isApplyingMicrophoneConfiguration = false
@@ -54,12 +63,12 @@ public final class CaptionSession {
     private var resultTask: Task<Void, Never>?
     private var levelTask: Task<Void, Never>?
     private var captureLevelTask: Task<Void, Never>?
-    private var vadSensitivity: VADSensitivity
-    private var audioBufferFrameCount: Int
-    private var profanityFilterEnabled: Bool
-    private var sonioxAudioEncoding: SonioxAudioEncoding
-    private var sonioxOpusBitRate: SonioxOpusBitRate
-    private var sonioxFLACSampleRate: SonioxFLACSampleRate
+    private var vadSensitivity: VADSensitivity { settings.appleSpeech.vadSensitivity }
+    private var audioBufferFrameCount: Int { settings.capture.bufferFrameCount }
+    private var profanityFilterEnabled: Bool { settings.appleSpeech.profanityFilterEnabled }
+    private var sonioxAudioEncoding: SonioxAudioEncoding { settings.soniox.audioEncoding }
+    private var sonioxOpusBitRate: SonioxOpusBitRate { settings.soniox.opusBitRate }
+    private var sonioxFLACSampleRate: SonioxFLACSampleRate { settings.soniox.flacSampleRate }
     private var audioRouteRecoveryTask: Task<Void, Never>?
     /// Device the running capture was started against, so device-list churn can be told
     /// apart from the selected input actually changing.
@@ -144,14 +153,22 @@ public final class CaptionSession {
         )
         self.microphoneCapabilities = MicrophoneCapabilityMonitor(routeManager: routeManager)
         self.selectedSourceKind = selectedSourceKind
-        self.requestedMode = requestedMode
-        self.vadSensitivity = vadSensitivity
-        self.audioBufferFrameCount = AudioCaptureBufferFrames.clamped(audioBufferFrameCount)
-        self.requestedVoiceProcessingEnabled = voiceProcessingEnabled
-        self.profanityFilterEnabled = profanityFilterEnabled
-        self.sonioxAudioEncoding = sonioxAudioEncoding
-        self.sonioxOpusBitRate = sonioxOpusBitRate
-        self.sonioxFLACSampleRate = sonioxFLACSampleRate
+        self.settings = SessionSettings(
+            provider: requestedMode,
+            capture: CaptureSettings(
+                bufferFrameCount: audioBufferFrameCount,
+                voiceProcessingEnabled: voiceProcessingEnabled
+            ),
+            appleSpeech: AppleSpeechSettings(
+                vadSensitivity: vadSensitivity,
+                profanityFilterEnabled: profanityFilterEnabled
+            ),
+            soniox: SonioxSettings(
+                audioEncoding: sonioxAudioEncoding,
+                opusBitRate: sonioxOpusBitRate,
+                flacSampleRate: sonioxFLACSampleRate
+            )
+        )
 
         routeManager.onRouteChange = { [weak self] in
             guard let self else { return }
@@ -180,6 +197,14 @@ public final class CaptionSession {
 
     /// A launcher must never turn an existing session into a restart or a Stop.
     @discardableResult
+    public func startIfIdle(kind: TranscriptionSourceKind? = nil, settings: SessionSettings) -> Bool {
+        guard canStartIfIdle else { return false }
+        start(kind: kind, settings: settings)
+        return true
+    }
+
+    /// Compatibility adapter: each non-nil argument overrides the current `settings`.
+    @discardableResult
     public func startIfIdle(
         kind: TranscriptionSourceKind? = nil,
         mode: TranscriptionMode? = nil,
@@ -203,6 +228,7 @@ public final class CaptionSession {
         return true
     }
 
+    /// Compatibility adapter: each non-nil argument overrides the current `settings`.
     public func start(
         kind: TranscriptionSourceKind? = nil,
         mode: TranscriptionMode? = nil,
@@ -214,31 +240,25 @@ public final class CaptionSession {
         sonioxOpusBitRate: SonioxOpusBitRate? = nil,
         sonioxFLACSampleRate: SonioxFLACSampleRate? = nil
     ) {
+        var next = settings
+        if let mode { next.provider = mode }
+        if let vadSensitivity { next.appleSpeech.vadSensitivity = vadSensitivity }
+        if let audioBufferFrameCount { next.capture.bufferFrameCount = audioBufferFrameCount }
+        if let voiceProcessingEnabled { next.capture.voiceProcessingEnabled = voiceProcessingEnabled }
+        if let profanityFilterEnabled { next.appleSpeech.profanityFilterEnabled = profanityFilterEnabled }
+        if let sonioxAudioEncoding { next.soniox.audioEncoding = sonioxAudioEncoding }
+        if let sonioxOpusBitRate { next.soniox.opusBitRate = sonioxOpusBitRate }
+        if let sonioxFLACSampleRate { next.soniox.flacSampleRate = sonioxFLACSampleRate }
+        start(kind: kind, settings: next)
+    }
+
+    /// Starts, or restarts, with `settings`. The values are captured now; later changes to
+    /// preferences apply at the next Start.
+    public func start(kind: TranscriptionSourceKind? = nil, settings: SessionSettings) {
         let sourceKind = kind ?? selectedSourceKind
-        let requestedMode = mode ?? self.requestedMode
+        let requestedMode = settings.provider
         selectedSourceKind = sourceKind
-        self.requestedMode = requestedMode
-        if let vadSensitivity {
-            self.vadSensitivity = vadSensitivity
-        }
-        if let audioBufferFrameCount {
-            self.audioBufferFrameCount = AudioCaptureBufferFrames.clamped(audioBufferFrameCount)
-        }
-        if let voiceProcessingEnabled {
-            requestedVoiceProcessingEnabled = voiceProcessingEnabled
-        }
-        if let profanityFilterEnabled {
-            self.profanityFilterEnabled = profanityFilterEnabled
-        }
-        if let sonioxAudioEncoding {
-            self.sonioxAudioEncoding = sonioxAudioEncoding
-        }
-        if let sonioxOpusBitRate {
-            self.sonioxOpusBitRate = sonioxOpusBitRate
-        }
-        if let sonioxFLACSampleRate {
-            self.sonioxFLACSampleRate = sonioxFLACSampleRate
-        }
+        self.settings = settings
 
         #if os(iOS)
         // A deliberate Start supersedes whatever recovery was in flight.

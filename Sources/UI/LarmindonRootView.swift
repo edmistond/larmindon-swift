@@ -15,13 +15,8 @@ public struct LarmindonRootView: View {
     @Environment(\.openWindow) private var openWindow
     #endif
 
-    @AppStorage("captionFontSize") private var captionFontSize: Double = {
-        #if os(macOS)
-        return 30
-        #else
-        return 34
-        #endif
-    }()
+    @AppStorage(CaptionTextPreference.fontSizeStorageKey)
+    private var captionFontSize = CaptionTextPreference.defaultFontSize
     @AppStorage(ThemePreference.modeStorageKey)
     private var themeSelectionModeRaw = ThemePreference.defaultMode.rawValue
     @AppStorage(ThemePreference.fixedThemeStorageKey)
@@ -31,19 +26,9 @@ public struct LarmindonRootView: View {
     @AppStorage(ThemePreference.darkThemeStorageKey)
     private var darkThemeRaw = ThemePreference.defaultDarkTheme.rawValue
     @AppStorage(TranscriptionPreference.modeStorageKey)
-    private var transcriptionModeRaw = TranscriptionMode.appleSpeech.rawValue
-    @AppStorage("vadSensitivity") private var vadSensitivityRaw = VADSensitivity.medium.rawValue
-    @AppStorage(AudioCaptureBufferFrames.storageKey) private var audioBufferFrameCount = AudioCaptureBufferFrames
-        .defaultValue
+    private var transcriptionModeRaw = TranscriptionPreference.defaultMode.rawValue
     @AppStorage(VoiceProcessingPreference.storageKey)
     private var voiceProcessingEnabled = VoiceProcessingPreference.defaultValue
-    @AppStorage("profanityFilterEnabled") private var profanityFilterEnabled = false
-    @AppStorage(SonioxAudioEncoding.storageKey)
-    private var sonioxAudioEncodingRaw = SonioxAudioEncoding.defaultValue.rawValue
-    @AppStorage(SonioxOpusBitRate.storageKey)
-    private var sonioxOpusBitRateRaw = SonioxOpusBitRate.defaultValue.rawValue
-    @AppStorage(SonioxFLACSampleRate.storageKey)
-    private var sonioxFLACSampleRateRaw = SonioxFLACSampleRate.defaultValue.rawValue
 
     /// Providers whose API key is stored. Cached so `body` never queries the Keychain,
     /// which is a call to another process. Refreshed on appear, when the app returns to the
@@ -308,20 +293,9 @@ public struct LarmindonRootView: View {
     }
 
     private func startCaptionsIfIdle() {
-        session.startIfIdle(
-            kind: .live,
-            mode: transcriptionMode,
-            vadSensitivity: vadSensitivity,
-            audioBufferFrameCount: audioBufferFrameCount,
-            voiceProcessingEnabled: voiceProcessingEnabled,
-            profanityFilterEnabled: profanityFilterEnabled,
-            sonioxAudioEncoding: SonioxAudioEncoding(rawValue: sonioxAudioEncodingRaw)
-                ?? SonioxAudioEncoding.defaultValue,
-            sonioxOpusBitRate: SonioxOpusBitRate(rawValue: sonioxOpusBitRateRaw)
-                ?? SonioxOpusBitRate.defaultValue,
-            sonioxFLACSampleRate: SonioxFLACSampleRate(rawValue: sonioxFLACSampleRateRaw)
-                ?? SonioxFLACSampleRate.defaultValue
-        )
+        // One snapshot of the stored preferences, read at Start: the same keys and
+        // defaults Settings shows.
+        session.startIfIdle(kind: .live, settings: .load())
     }
 
     #if os(iOS)
@@ -399,7 +373,7 @@ public struct LarmindonRootView: View {
     }
 
     private var transcriptionMode: TranscriptionMode {
-        TranscriptionMode(rawValue: transcriptionModeRaw) ?? .appleSpeech
+        TranscriptionMode(rawValue: transcriptionModeRaw) ?? TranscriptionPreference.defaultMode
     }
 
     private var accent: Color {
@@ -408,10 +382,6 @@ public struct LarmindonRootView: View {
 
     private var isSelectedModeConfigured: Bool {
         !transcriptionMode.requiresCredential || providersWithCredentials.contains(transcriptionMode)
-    }
-
-    private var vadSensitivity: VADSensitivity {
-        VADSensitivity(rawValue: vadSensitivityRaw) ?? .medium
     }
 
     private var rootBackground: Color {
