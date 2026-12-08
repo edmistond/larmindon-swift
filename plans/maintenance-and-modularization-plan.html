@@ -553,6 +553,20 @@
           <p>Judge every stage by captions and speaker labels, using 04D replays plus field use, never by how the audio sounds. Apple voice processing stays selectable as the baseline to beat: it measurably helped Soniox with Opus in field use.</p>
           <p class="acceptance"><strong>Acceptance (per stage):</strong> bypass is bit-identical; the stage runs off the main actor within the agreed latency budget; replay comparisons against the voice-processing baseline are recorded with their settings.</p>
         </article>
+        <article class="work" id="task-4f">
+          <span class="work-id">04F · Score replays against a reference · Added December 2026</span>
+          <h3>Find out which settings actually do better.</h3>
+          <p>Goal (8 December 2026): take one recording, make a high-quality reference transcript of it, then replay it through different stage settings and providers and score each run against that reference, and against the captions seen live.</p>
+          <ul>
+            <li><strong>Source audio.</strong> Recordings are tapped before the processing stage, so they are what our stages receive. For tuning, record with voice processing off (measurement mode) on the built-in or a USB mic; hearing aids and voice processing both process audio before the app sees it. Label tuning recordings so retention keeps them.</li>
+            <li><strong>Reference.</strong> Whisper large-v3 with speaker diarization on the Mac (MacWhisper, or whisper.cpp or WhisperX if this is scripted later), exported with timestamps and speakers. It is a pseudo-reference: it can hallucinate in silence or music and has its own errors, so hand-correct a few short clips as a check on it.</li>
+            <li><strong>Audio times in captions.</strong> <code>captions.jsonl</code> records when a caption arrived, which lags speech by the provider's latency. Speaker scoring needs the audio span each caption covers: Soniox tokens carry start and end times and Apple results carry an audio time range, so log both, live and in replay.</li>
+            <li><strong>Interchange.</strong> Replay writes a 16-bit WAV beside the recording for tools that do not read Apple Lossless CAF (or <code>afconvert -f WAVE -d LEI16 audio.caf audio.wav</code>), and reads SRT, VTT, or JSON references.</li>
+            <li><strong>Scoring.</strong> Report WER (word error rate, after normalizing case, punctuation, and numbers) and speaker agreement separately, as <a href="eval-plan.md">the evaluation plan</a> §3 says, so better words cannot hide worse speaker labels. Each run records its stage profile and provider settings.</li>
+            <li><strong>Cost.</strong> Each Soniox replay streams the whole recording again, so a sweep multiplies Soniox minutes. Apple replays cost nothing and may run faster than real time.</li>
+          </ul>
+          <p class="acceptance"><strong>Acceptance:</strong> for one recording, a table of runs (live, and each replay setting) with WER and speaker agreement against the reference, reproducible from the files on disk.</p>
+        </article>
         <div class="callout warm"><p><strong>Exit condition for this phase:</strong> one capture path, a verified bypass stage in front of every provider, and record/replay. Improved recognition in noise is what 04E experiments measure, not an acceptance claim for the refactor.</p></div>
       </section>
 
@@ -619,7 +633,8 @@
               <tr><td>7 ✓</td><td><a href="#task-4a">04A</a> Apple's recognizer onto shared capture, then delete its private capture · <strong>done</strong> (Mac check open)</td><td>High, needs hardware</td><td>Lifecycle tests; the device matrix in 04A</td></tr>
               <tr><td>8 ✓</td><td><a href="#task-4c">04C</a> bypass stage off the main actor (with <a href="#task-4b">04B</a> metadata as needed) · <strong>done</strong></td><td>Medium</td><td>Bit-identical bypass tests; latency and drop counts in diagnostics</td></tr>
               <tr><td>9</td><td><a href="#task-4d">04D</a> record and replay · <strong>recorder and list done</strong>, replay next</td><td>Medium</td><td>Replay through bypass reproduces provider input</td></tr>
-              <tr><td>10</td><td><a href="#task-4e">04E</a> high-pass, AGC, VAD labels, then noise suppression</td><td>Experimental</td><td>Replays and field use against the voice-processing baseline</td></tr>
+              <tr><td>10</td><td><a href="#task-4f">04F</a> score replays against a Whisper reference (audio-time captions first)</td><td>Medium</td><td>One recording scored live vs replay settings</td></tr>
+              <tr><td>11</td><td><a href="#task-4e">04E</a> high-pass, AGC, VAD labels, then noise suppression</td><td>Experimental</td><td>Replays and field use against the voice-processing baseline</td></tr>
               <tr><td>Any time</td><td><a href="#task-g4">G4</a> level throttle and <a href="#task-g5">G5</a> finalized-list isolation · <strong>done</strong> (G5 awaiting device check)</td><td>Low / medium</td><td>Phone pass each; independent of the provider work</td></tr>
               <tr><td>When needed</td><td>Rest of 03B, 03C, and a FluidAudio or other recognizer adapter; 05A–05B</td><td>Medium</td><td>As those tasks specify</td></tr>
             </tbody>
