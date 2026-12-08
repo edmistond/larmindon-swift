@@ -8,7 +8,7 @@ import AudioToolbox
 #endif
 
 @available(iOS 26.0, macOS 26.0, *)
-public final class LiveSpeechAnalyzerTranscriptionSource: TranscriptionSource {
+public final class LiveSpeechAnalyzerTranscriptionSource: SessionAudioTranscriptionSource {
     public let name = "Live SpeechAnalyzer"
     public let results: AsyncStream<CaptionResult>
     public let levelUpdates: AsyncStream<AudioLevelSnapshot>
@@ -22,7 +22,11 @@ public final class LiveSpeechAnalyzerTranscriptionSource: TranscriptionSource {
     public let requestedVoiceProcessingEnabled: Bool
     public private(set) var activeVoiceProcessingEnabled: Bool?
     private let profanityFilterEnabled: Bool
-    private let audioEngine = AVAudioEngine()
+    /// Only the old capture path creates it; under session capture it never exists.
+    private lazy var audioEngine = AVAudioEngine()
+    private var usesOwnCapture = false
+    /// The old capture path's frame stream, finished on stop.
+    private var ownFrameContinuation: AsyncStream<CapturedAudioFrame>.Continuation?
     private let audioState = LiveAudioState()
     private let diagnostics: DiagnosticRecorder
     private let telemetry: AudioCaptureTelemetry
@@ -73,9 +77,42 @@ public final class LiveSpeechAnalyzerTranscriptionSource: TranscriptionSource {
         self.levelContinuation = capturedLevelContinuation
     }
 
+    /// Old path: opens the microphone itself. Kept until shared capture is verified on
+    /// hardware (plan 04A), then deleted.
     public func start() async throws {
         try await MicrophonePermission.ensureGranted()
         try await startSpeechAnalyzerPipeline()
+    }
+
+    /// Shared capture: `CaptionSession` owns the microphone and passes its frames here. Called
+    /// before capture starts, so the analyzer is prepared before the first frame arrives.
+    /// The session's capture drives the level meter (`LevelMeterMeaning.speechActivity`), so
+    /// this source publishes no levels of its own.
+    func start(audioFrames: AsyncStream<CapturedAudioFrame>) async throws {
+        try await startRecognizer(
+            hintFormat: Self.sessionCaptureHintFormat(inputDeviceID: inputDeviceID),
+            audioFrames: audioFrames,
+            reportsSpeechActivity: false
+        )
+    }
+
+    /// What capture is likely to deliver, so the analyzer can pick a close analysis format.
+    /// Only a hint: the converter adapts to whatever format actually arrives.
+    private static func sessionCaptureHintFormat(inputDeviceID: UInt32?) -> AVAudioFormat? {
+        #if os(macOS)
+        guard let inputDeviceID else { return nil }
+        let deviceID = AudioDeviceID(inputDeviceID)
+        if MacOSAudioCaptureStrategy.forDevice(deviceID) == .coreAudioDevice {
+            return try? MacOSDirectAudioDeviceCapture.captureFormat(deviceID: deviceID)
+        }
+        return try? macOSInputDeviceCaptureFormat(deviceID: deviceID)
+        #else
+        let session = AVAudioSession.sharedInstance()
+        return AVAudioFormat(
+            standardFormatWithSampleRate: session.sampleRate,
+            channels: AVAudioChannelCount(max(1, session.inputNumberOfChannels))
+        )
+        #endif
     }
 
     public func stop() async {
@@ -91,11 +128,15 @@ public final class LiveSpeechAnalyzerTranscriptionSource: TranscriptionSource {
         directAudioDeviceCapture = nil
         #endif
 
-        if isAudioEngineTapInstalled {
-            audioEngine.inputNode.removeTap(onBus: 0)
-            isAudioEngineTapInstalled = false
+        ownFrameContinuation?.finish()
+        ownFrameContinuation = nil
+        if usesOwnCapture {
+            if isAudioEngineTapInstalled {
+                audioEngine.inputNode.removeTap(onBus: 0)
+                isAudioEngineTapInstalled = false
+            }
+            audioEngine.stop()
         }
-        audioEngine.stop()
 
         transcriberTask?.cancel()
         detectorTask?.cancel()
@@ -125,6 +166,7 @@ public final class LiveSpeechAnalyzerTranscriptionSource: TranscriptionSource {
     }
 
     private func startSpeechAnalyzerPipeline() async throws {
+        usesOwnCapture = true
         let inputNode = audioEngine.inputNode
         var usesDirectMacOSCapture = false
         var directCaptureFormat: AVAudioFormat?
@@ -156,130 +198,17 @@ public final class LiveSpeechAnalyzerTranscriptionSource: TranscriptionSource {
             ?? selectedDeviceFormat
             ?? inputNode.outputFormat(forBus: 0)
 
-        let locale = try await prepareTranscriberLocale()
-        await recordStage(
-            "locale_reserved",
-            fields: ["locale": locale.identifier, "reserved": String(reservedLocale != nil)]
-        )
-
-        let transcriber = SpeechTranscriber(
-            locale: locale,
-            transcriptionOptions: profanityFilterEnabled ? [.etiquetteReplacements] : [],
-            reportingOptions: [.fastResults, .volatileResults],
-            attributeOptions: [.audioTimeRange]
-        )
-        // Kept for its documented job, gating the transcriber on speech to save power. Its
-        // results aren't used: on iOS 27 it never reports any here (the Microphone panel never
-        // showed "Speech detected"). `reportResults` stays true because Apple doesn't document
-        // whether false also disables the gating. See plans/vad-gating-plan.md.
-        let detector = SpeechDetector(
-            detectionOptions: .init(sensitivityLevel: sensitivity.speechDetectorSensitivityLevel),
-            reportResults: true
-        )
-
-        let modules: [any SpeechModule] = [detector, transcriber]
-        let analyzer = SpeechAnalyzer(modules: modules)
-        let analysisFormat =
-            await SpeechAnalyzer.bestAvailableAudioFormat(
-                compatibleWith: modules,
-                considering: hintFormat
-            ) ?? hintFormat
-        // The real capture format is resolved later and may differ from the hint; the
-        // converter re-creates itself whenever its input format changes, so conversion to
-        // `analysisFormat` holds either way.
-        let bufferConverter = DynamicAudioBufferConverter(outputFormat: analysisFormat)
-
-        try await analyzer.prepareToAnalyze(in: analysisFormat)
-        await recordStage(
-            "analyzer_prepared",
-            fields: [
-                "analysis_sample_rate": String(analysisFormat.sampleRate),
-                "analysis_channels": String(analysisFormat.channelCount),
-            ]
-        )
-
-        var capturedInputContinuation: AsyncStream<AnalyzerInput>.Continuation!
-        let inputStream = AsyncStream(
+        let (ownFrames, ownFrameContinuation) = AsyncStream.makeStream(
+            of: CapturedAudioFrame.self,
             bufferingPolicy: .bufferingNewest(32)
-        ) { continuation in
-            capturedInputContinuation = continuation
-        }
-        var capturedAudioContinuation: AsyncStream<CapturedAudioBuffer>.Continuation!
-        let capturedAudioStream = AsyncStream(
-            bufferingPolicy: .bufferingNewest(32)
-        ) { continuation in
-            capturedAudioContinuation = continuation
-        }
-
-        transcriberTask = Task { [audioState, continuation, levelContinuation, transcriber, failureReporter] in
-            var finalizedRanges = Set<String>()
-
-            do {
-                for try await result in transcriber.results {
-                    let text = String(result.text.characters)
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !text.isEmpty else { continue }
-                    levelContinuation.yield(audioState.updateSpeechActivity())
-
-                    let finalized = SpeechResultFinalization.isFinalized(
-                        range: result.range,
-                        resultsFinalizationTime: result.resultsFinalizationTime
-                    )
-                    if finalized {
-                        let key = result.range.stableKey
-                        guard finalizedRanges.insert(key).inserted else {
-                            continue
-                        }
-                        continuation.yield(.finalized(text))
-                    } else {
-                        continuation.yield(.volatile(text))
-                    }
-                }
-            } catch {
-                failureReporter.report(error, context: "Speech transcriber error")
-            }
-        }
-
-        // Drained only so any results don't pile up unread.
-        detectorTask = Task { [detector] in
-            do {
-                for try await _ in detector.results {}
-            } catch {}
-        }
-
-        let analyzerInputContinuation = capturedInputContinuation!
-        let captureContinuation = capturedAudioContinuation!
-        stopPipeline = {
-            captureContinuation.finish()
-            analyzerInputContinuation.finish()
-            await analyzer.cancelAndFinishNow()
-        }
-
-        audioConversionTask = Task { [capturedAudioStream, bufferConverter, analyzerInputContinuation] in
-            for await packet in capturedAudioStream {
-                if Task.isCancelled {
-                    break
-                }
-
-                guard let analyzerBuffer = bufferConverter.convert(packet.buffer) else {
-                    continue
-                }
-
-                analyzerInputContinuation.yield(
-                    AnalyzerInput(buffer: analyzerBuffer)
-                )
-            }
-
-            analyzerInputContinuation.finish()
-        }
-
-        analyzerTask = Task { [analyzer, inputStream, failureReporter] in
-            do {
-                try await analyzer.start(inputSequence: inputStream)
-            } catch {
-                failureReporter.report(error, context: "SpeechAnalyzer error")
-            }
-        }
+        )
+        self.ownFrameContinuation = ownFrameContinuation
+        let captureContinuation = ownFrameContinuation
+        try await startRecognizer(
+            hintFormat: hintFormat,
+            audioFrames: ownFrames,
+            reportsSpeechActivity: true
+        )
 
         let audioSink = AudioTapSink(
             levelContinuation: levelContinuation,
@@ -362,6 +291,146 @@ public final class LiveSpeechAnalyzerTranscriptionSource: TranscriptionSource {
                 "hint_channels": String(hintFormat.channelCount),
             ]
         )
+    }
+
+    /// Prepares SpeechAnalyzer and starts feeding it `audioFrames`, whichever capture path
+    /// produces them.
+    private func startRecognizer(
+        hintFormat: AVAudioFormat?,
+        audioFrames: AsyncStream<CapturedAudioFrame>,
+        reportsSpeechActivity: Bool
+    ) async throws {
+        let locale = try await prepareTranscriberLocale()
+        await recordStage(
+            "locale_reserved",
+            fields: ["locale": locale.identifier, "reserved": String(reservedLocale != nil)]
+        )
+
+        let transcriber = SpeechTranscriber(
+            locale: locale,
+            transcriptionOptions: profanityFilterEnabled ? [.etiquetteReplacements] : [],
+            reportingOptions: [.fastResults, .volatileResults],
+            attributeOptions: [.audioTimeRange]
+        )
+        // Kept for its documented job, gating the transcriber on speech to save power. Its
+        // results aren't used: on iOS 27 it never reports any here (the Microphone panel never
+        // showed "Speech detected"). `reportResults` stays true because Apple doesn't document
+        // whether false also disables the gating. See plans/vad-gating-plan.md.
+        let detector = SpeechDetector(
+            detectionOptions: .init(sensitivityLevel: sensitivity.speechDetectorSensitivityLevel),
+            reportResults: true
+        )
+
+        let modules: [any SpeechModule] = [detector, transcriber]
+        let analyzer = SpeechAnalyzer(modules: modules)
+        guard
+            let analysisFormat = await SpeechAnalyzer.bestAvailableAudioFormat(
+                compatibleWith: modules,
+                considering: hintFormat
+            ) ?? hintFormat
+        else {
+            throw TranscriptionSourceError.unavailable("No speech analysis audio format is available.")
+        }
+        // The real capture format is resolved later and may differ from the hint; the
+        // converter re-creates itself whenever its input format changes, so conversion to
+        // `analysisFormat` holds either way.
+        let bufferConverter = DynamicAudioBufferConverter(outputFormat: analysisFormat)
+
+        try await analyzer.prepareToAnalyze(in: analysisFormat)
+        await recordStage(
+            "analyzer_prepared",
+            fields: [
+                "analysis_sample_rate": String(analysisFormat.sampleRate),
+                "analysis_channels": String(analysisFormat.channelCount),
+                "hint_sample_rate": hintFormat.map { String($0.sampleRate) } ?? "none",
+                "hint_channels": hintFormat.map { String($0.channelCount) } ?? "none",
+                "capture": usesOwnCapture ? "source" : "session",
+            ]
+        )
+
+        var capturedInputContinuation: AsyncStream<AnalyzerInput>.Continuation!
+        let inputStream = AsyncStream(
+            bufferingPolicy: .bufferingNewest(32)
+        ) { continuation in
+            capturedInputContinuation = continuation
+        }
+
+        var onSpeech: (@Sendable () -> Void)?
+        if reportsSpeechActivity {
+            onSpeech = { @Sendable [audioState, levelContinuation] in
+                levelContinuation.yield(audioState.updateSpeechActivity())
+            }
+        }
+        let speechHandler = onSpeech
+        transcriberTask = Task { [continuation, transcriber, failureReporter] in
+            do {
+                try await Self.forwardResults(of: transcriber, to: continuation, onSpeech: speechHandler)
+            } catch {
+                failureReporter.report(error, context: "Speech transcriber error")
+            }
+        }
+
+        // Drained only so any results don't pile up unread.
+        detectorTask = Task { [detector] in
+            do {
+                for try await _ in detector.results {}
+            } catch {}
+        }
+
+        let analyzerInputContinuation = capturedInputContinuation!
+        stopPipeline = {
+            analyzerInputContinuation.finish()
+            await analyzer.cancelAndFinishNow()
+        }
+
+        audioConversionTask = Task { [audioFrames, bufferConverter, analyzerInputContinuation] in
+            for await packet in audioFrames {
+                if Task.isCancelled {
+                    break
+                }
+
+                guard let analyzerBuffer = bufferConverter.convert(packet.buffer) else {
+                    continue
+                }
+
+                analyzerInputContinuation.yield(
+                    AnalyzerInput(buffer: analyzerBuffer)
+                )
+            }
+
+            analyzerInputContinuation.finish()
+        }
+
+        analyzerTask = Task { [analyzer, inputStream, failureReporter] in
+            do {
+                try await analyzer.start(inputSequence: inputStream)
+            } catch {
+                failureReporter.report(error, context: "SpeechAnalyzer error")
+            }
+        }
+    }
+
+    /// Yields each non-empty result as volatile or finalized text, each finalized range once.
+    private static func forwardResults(
+        of transcriber: SpeechTranscriber,
+        to continuation: AsyncStream<CaptionResult>.Continuation,
+        onSpeech: (@Sendable () -> Void)?
+    ) async throws {
+        var finalizedRanges = Set<String>()
+        for try await result in transcriber.results {
+            let text = String(result.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            onSpeech?()
+            let finalized = SpeechResultFinalization.isFinalized(
+                range: result.range,
+                resultsFinalizationTime: result.resultsFinalizationTime
+            )
+            if !finalized {
+                continuation.yield(.volatile(text))
+            } else if finalizedRanges.insert(result.range.stableKey).inserted {
+                continuation.yield(.finalized(text))
+            }
+        }
     }
 
     /// Installs the tap with a nil format so the node's own format is used verbatim.
@@ -516,7 +585,7 @@ public final class LiveSpeechAnalyzerTranscriptionSource: TranscriptionSource {
 struct AudioTapSink: @unchecked Sendable {
     let levelContinuation: AsyncStream<AudioLevelSnapshot>.Continuation
     let audioState: LiveAudioState
-    let captureContinuation: AsyncStream<CapturedAudioBuffer>.Continuation
+    let captureContinuation: AsyncStream<CapturedAudioFrame>.Continuation
     let telemetry: AudioCaptureTelemetry
 
     func handle(buffer: AVAudioPCMBuffer) {
@@ -540,9 +609,7 @@ struct AudioTapSink: @unchecked Sendable {
             return
         }
 
-        let result = captureContinuation.yield(
-            CapturedAudioBuffer(buffer: copiedBuffer)
-        )
+        let result = captureContinuation.yield(CapturedAudioFrame(buffer: copiedBuffer))
         if case .dropped = result {
             telemetry.record(
                 frameCount: frameCount,
@@ -565,10 +632,6 @@ private func makeAudioTapHandler(
     { buffer, _ in
         sink.handle(buffer: buffer)
     }
-}
-
-struct CapturedAudioBuffer: @unchecked Sendable {
-    let buffer: AVAudioPCMBuffer
 }
 
 @available(iOS 26.0, macOS 26.0, *)

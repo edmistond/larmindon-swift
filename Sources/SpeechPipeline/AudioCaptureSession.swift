@@ -94,6 +94,16 @@ public final class AudioCaptureSession {
             try Task.checkCancellation()
             guard state == .running else { throw CancellationError() }
         } catch {
+            if !(error is CancellationError) {
+                await diagnostics.record(
+                    category: "error",
+                    name: "capture_failed",
+                    fields: [
+                        "step": (error as? AudioEngineConfigurationFailure)?.step ?? "unknown",
+                        "message": error.localizedDescription,
+                    ]
+                )
+            }
             await stop()
             throw error
         }
@@ -202,11 +212,11 @@ private final class SystemAudioCaptureDriver: AudioCaptureDriving {
             try capture.start()
         } else {
             installEngineTap(on: inputNode, onBuffer: onBuffer)
-            try audioEngine.start()
+            try startEngine()
         }
         #else
         installEngineTap(on: inputNode, onBuffer: onBuffer)
-        try audioEngine.start()
+        try startEngine()
         #endif
 
         return AudioCaptureStartInfo(
@@ -222,6 +232,14 @@ private final class SystemAudioCaptureDriver: AudioCaptureDriving {
                 "voice_processing_skipped": configuration?.voiceProcessingSkippedReason ?? "none",
             ]
         )
+    }
+
+    private func startEngine() throws {
+        do {
+            try audioEngine.start()
+        } catch {
+            throw AudioEngineConfigurationFailure(step: "engine_start", underlying: error)
+        }
     }
 
     // Nil format preserves the node's exact bus format and avoids an Objective-C exception.

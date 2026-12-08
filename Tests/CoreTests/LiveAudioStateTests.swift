@@ -83,6 +83,14 @@ final class CaptureLevelReportingTests: XCTestCase {
         XCTAssertTrue(LevelMeterMeaning.providerActivity.makeReporter() is ServerAudioLevelReporter)
     }
 
+    /// 04A: every provider runs on the session's shared capture, so one processing stage
+    /// can sit in front of all of them.
+    func testEveryProviderConsumesSessionAudio() {
+        for mode in TranscriptionMode.allCases {
+            XCTAssertTrue(mode.consumesSessionAudio, "\(mode)")
+        }
+    }
+
     func testSpeechActivityMeterPublishesRecognizedSpeechAtOnce() {
         let reporter: any CaptureLevelReporting = LiveAudioState()
         _ = reporter.reportLevel(0.5, observedCallbackFrameLength: 768)

@@ -361,8 +361,7 @@ public enum TranscriptionMode: String, CaseIterable, Identifiable, Codable, Send
     /// microphone itself.
     public var consumesSessionAudio: Bool {
         switch self {
-        case .appleSpeech: return false
-        case .soniox: return true
+        case .appleSpeech, .soniox: return true
         }
     }
 
