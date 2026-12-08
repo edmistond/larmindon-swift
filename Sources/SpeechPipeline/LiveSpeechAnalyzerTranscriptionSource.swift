@@ -11,6 +11,8 @@ import AudioToolbox
 public final class LiveSpeechAnalyzerTranscriptionSource: SessionAudioTranscriptionSource {
     public let name = "Live SpeechAnalyzer"
     public let results: AsyncStream<CaptionResult>
+    /// Never yields: the session's shared capture drives the meter
+    /// (`LevelMeterMeaning.speechActivity`). Finished on stop.
     public let levelUpdates: AsyncStream<AudioLevelSnapshot>
 
     private let continuation: AsyncStream<CaptionResult>.Continuation
@@ -18,19 +20,8 @@ public final class LiveSpeechAnalyzerTranscriptionSource: SessionAudioTranscript
     private let levelContinuation: AsyncStream<AudioLevelSnapshot>.Continuation
     private let sensitivity: VADSensitivity
     private let inputDeviceID: UInt32?
-    private let bufferFrameCount: AVAudioFrameCount
-    public let requestedVoiceProcessingEnabled: Bool
-    public private(set) var activeVoiceProcessingEnabled: Bool?
     private let profanityFilterEnabled: Bool
-    /// Only the old capture path creates it; under session capture it never exists.
-    private lazy var audioEngine = AVAudioEngine()
-    private var usesOwnCapture = false
-    /// The old capture path's frame stream, finished on stop.
-    private var ownFrameContinuation: AsyncStream<CapturedAudioFrame>.Continuation?
-    private let audioState = LiveAudioState()
     private let diagnostics: DiagnosticRecorder
-    private let telemetry: AudioCaptureTelemetry
-    private var isCaptureRunning = false
 
     private var analyzerTask: Task<Void, Never>?
     private var audioConversionTask: Task<Void, Never>?
@@ -38,30 +29,17 @@ public final class LiveSpeechAnalyzerTranscriptionSource: SessionAudioTranscript
     private var detectorTask: Task<Void, Never>?
     private var stopPipeline: (() async -> Void)?
     private var reservedLocale: Locale?
-    private var stallCheckTask: Task<Void, Never>?
-    private var isAudioEngineTapInstalled = false
-
-    #if os(macOS)
-    private var directAudioDeviceCapture: MacOSDirectAudioDeviceCapture?
-    #endif
 
     public init(
         sensitivity: VADSensitivity = .medium,
         inputDeviceID: UInt32? = nil,
-        bufferFrameCount: Int = AudioCaptureBufferFrames.defaultValue,
-        voiceProcessingEnabled: Bool = VoiceProcessingPreference.defaultValue,
         profanityFilterEnabled: Bool = false,
         diagnostics: DiagnosticRecorder = .shared
     ) {
         self.sensitivity = sensitivity
         self.inputDeviceID = inputDeviceID
-        self.bufferFrameCount = AVAudioFrameCount(
-            AudioCaptureBufferFrames.clamped(bufferFrameCount)
-        )
-        self.requestedVoiceProcessingEnabled = voiceProcessingEnabled
         self.profanityFilterEnabled = profanityFilterEnabled
         self.diagnostics = diagnostics
-        self.telemetry = AudioCaptureTelemetry(diagnostics: diagnostics)
 
         var capturedContinuation: AsyncStream<CaptionResult>.Continuation!
         self.results = AsyncStream { continuation in
@@ -70,42 +48,35 @@ public final class LiveSpeechAnalyzerTranscriptionSource: SessionAudioTranscript
         self.continuation = capturedContinuation
         failureReporter = TranscriptionFailureReporter(continuation: capturedContinuation)
 
-        var capturedLevelContinuation: AsyncStream<AudioLevelSnapshot>.Continuation!
-        self.levelUpdates = AsyncStream(bufferingPolicy: .bufferingNewest(16)) { continuation in
-            capturedLevelContinuation = continuation
-        }
-        self.levelContinuation = capturedLevelContinuation
+        (levelUpdates, levelContinuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
 
-    /// Old path: opens the microphone itself. Kept until shared capture is verified on
-    /// hardware (plan 04A), then deleted.
+    /// Apple's recognizer takes its audio from the session's shared capture; see
+    /// `start(audioFrames:)`.
     public func start() async throws {
-        try await MicrophonePermission.ensureGranted()
-        try await startSpeechAnalyzerPipeline()
+        throw TranscriptionSourceError.unavailable(
+            "Apple speech recognition requires an AudioCaptureSession input stream."
+        )
     }
 
-    /// Shared capture: `CaptionSession` owns the microphone and passes its frames here. Called
-    /// before capture starts, so the analyzer is prepared before the first frame arrives.
-    /// The session's capture drives the level meter (`LevelMeterMeaning.speechActivity`), so
-    /// this source publishes no levels of its own.
+    /// `CaptionSession` owns the microphone and passes its frames here. Called before capture
+    /// starts, so the analyzer is prepared before the first frame arrives.
     func start(audioFrames: AsyncStream<CapturedAudioFrame>) async throws {
         try await startRecognizer(
-            hintFormat: Self.sessionCaptureHintFormat(inputDeviceID: inputDeviceID),
-            audioFrames: audioFrames,
-            reportsSpeechActivity: false
+            hintFormat: Self.captureHintFormat(inputDeviceID: inputDeviceID),
+            audioFrames: audioFrames
         )
     }
 
     /// What capture is likely to deliver, so the analyzer can pick a close analysis format.
     /// Only a hint: the converter adapts to whatever format actually arrives.
-    private static func sessionCaptureHintFormat(inputDeviceID: UInt32?) -> AVAudioFormat? {
+    private static func captureHintFormat(inputDeviceID: UInt32?) -> AVAudioFormat? {
         #if os(macOS)
-        guard let inputDeviceID else { return nil }
-        let deviceID = AudioDeviceID(inputDeviceID)
-        if MacOSAudioCaptureStrategy.forDevice(deviceID) == .coreAudioDevice {
-            return try? MacOSDirectAudioDeviceCapture.captureFormat(deviceID: deviceID)
-        }
-        return try? macOSInputDeviceCaptureFormat(deviceID: deviceID)
+        guard
+            let deviceID = inputDeviceID.map({ AudioDeviceID($0) }) ?? macOSDefaultInputDeviceID(),
+            let sampleRate = try? macOSNominalSampleRate(deviceID: deviceID)
+        else { return nil }
+        return AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)
         #else
         let session = AVAudioSession.sharedInstance()
         return AVAudioFormat(
@@ -120,23 +91,6 @@ public final class LiveSpeechAnalyzerTranscriptionSource: SessionAudioTranscript
         // A source is single-use (each start builds a new one), so ending the level stream
         // lets any consumer's `for await` finish instead of waiting on cancellation.
         levelContinuation.finish()
-        stallCheckTask?.cancel()
-        stallCheckTask = nil
-
-        #if os(macOS)
-        directAudioDeviceCapture?.stop()
-        directAudioDeviceCapture = nil
-        #endif
-
-        ownFrameContinuation?.finish()
-        ownFrameContinuation = nil
-        if usesOwnCapture {
-            if isAudioEngineTapInstalled {
-                audioEngine.inputNode.removeTap(onBus: 0)
-                isAudioEngineTapInstalled = false
-            }
-            audioEngine.stop()
-        }
 
         transcriberTask?.cancel()
         detectorTask?.cancel()
@@ -154,151 +108,12 @@ public final class LiveSpeechAnalyzerTranscriptionSource: SessionAudioTranscript
             await AssetInventory.release(reservedLocale: reservedLocale)
             self.reservedLocale = nil
         }
-
-        if isCaptureRunning {
-            isCaptureRunning = false
-            await diagnostics.record(
-                category: "audio",
-                name: "capture_stopped",
-                fields: telemetry.snapshot().diagnosticFields
-            )
-        }
     }
 
-    private func startSpeechAnalyzerPipeline() async throws {
-        usesOwnCapture = true
-        let inputNode = audioEngine.inputNode
-        var usesDirectMacOSCapture = false
-        var directCaptureFormat: AVAudioFormat?
-        // macOS device format, used as the analyzer hint and as a fallback if the input
-        // node reports an unusable format once the device is selected.
-        var selectedDeviceFormat: AVAudioFormat?
-
-        #if os(macOS)
-        if let inputDeviceID,
-            MacOSAudioCaptureStrategy.forDevice(AudioDeviceID(inputDeviceID)) == .coreAudioDevice
-        {
-            usesDirectMacOSCapture = true
-            directCaptureFormat = try MacOSDirectAudioDeviceCapture.captureFormat(
-                deviceID: AudioDeviceID(inputDeviceID)
-            )
-        } else if let inputDeviceID {
-            selectedDeviceFormat = try macOSInputDeviceCaptureFormat(
-                deviceID: AudioDeviceID(inputDeviceID)
-            )
-        }
-        #endif
-
-        // Only a hint for picking the analysis format. Everything from here to the engine
-        // block awaits, so the engine must not be mutated yet: configuring the input node
-        // and starting the engine have to stay adjacent, or an intervening HAL change
-        // invalidates the configuration and `start()` fails with -10875.
-        let hintFormat =
-            directCaptureFormat
-            ?? selectedDeviceFormat
-            ?? inputNode.outputFormat(forBus: 0)
-
-        let (ownFrames, ownFrameContinuation) = AsyncStream.makeStream(
-            of: CapturedAudioFrame.self,
-            bufferingPolicy: .bufferingNewest(32)
-        )
-        self.ownFrameContinuation = ownFrameContinuation
-        let captureContinuation = ownFrameContinuation
-        try await startRecognizer(
-            hintFormat: hintFormat,
-            audioFrames: ownFrames,
-            reportsSpeechActivity: true
-        )
-
-        let audioSink = AudioTapSink(
-            levelContinuation: levelContinuation,
-            audioState: audioState,
-            captureContinuation: captureContinuation,
-            telemetry: telemetry
-        )
-
-        // Engine configuration and start, with no `await` in between. See `hintFormat`.
-        let strategy: String
-        let captureFormat: AVAudioFormat
-        var configuration: AudioEngineInputConfiguration?
-
-        do {
-            #if os(macOS)
-            if usesDirectMacOSCapture, let inputDeviceID, let directCaptureFormat {
-                strategy = "core_audio_device"
-                captureFormat = directCaptureFormat
-                activeVoiceProcessingEnabled = false
-                let capture = try MacOSDirectAudioDeviceCapture(
-                    deviceID: AudioDeviceID(inputDeviceID),
-                    captureFormat: directCaptureFormat,
-                    sink: audioSink
-                )
-                directAudioDeviceCapture = capture
-                try capture.start()
-            } else {
-                strategy = "audio_engine"
-                let resolved = try AudioEngineInputConfigurator.configure(
-                    inputNode: inputNode,
-                    requestedVoiceProcessingEnabled: requestedVoiceProcessingEnabled
-                )
-                configuration = resolved
-                captureFormat = resolved.nodeFormat
-                activeVoiceProcessingEnabled = resolved.activeVoiceProcessingEnabled
-                try installEngineTap(on: inputNode, sink: audioSink)
-            }
-            #else
-            strategy = "audio_engine"
-            let resolved = try AudioEngineInputConfigurator.configure(
-                inputNode: inputNode,
-                requestedVoiceProcessingEnabled: requestedVoiceProcessingEnabled
-            )
-            configuration = resolved
-            captureFormat = resolved.nodeFormat
-            activeVoiceProcessingEnabled = resolved.activeVoiceProcessingEnabled
-            try installEngineTap(on: inputNode, sink: audioSink)
-            #endif
-        } catch {
-            await recordCaptureFailure(error, hintFormat: hintFormat)
-            throw error
-        }
-
-        isCaptureRunning = true
-        stallCheckTask = telemetry.scheduleStallCheck(
-            fields: [
-                "strategy": strategy,
-                "sample_rate": String(captureFormat.sampleRate),
-                "channels": String(captureFormat.channelCount),
-                "voice_processing_active":
-                    activeVoiceProcessingEnabled.map(String.init) ?? "false",
-            ]
-        )
-
-        await diagnostics.record(
-            category: "audio",
-            name: "capture_started",
-            fields: [
-                "strategy": strategy,
-                "sample_rate": String(captureFormat.sampleRate),
-                "channels": String(captureFormat.channelCount),
-                "format": String(describing: captureFormat.commonFormat),
-                "buffer_frames": String(bufferFrameCount),
-                "voice_processing_requested": String(requestedVoiceProcessingEnabled),
-                "voice_processing_active":
-                    activeVoiceProcessingEnabled.map(String.init) ?? "false",
-                "voice_processing_skipped":
-                    configuration?.voiceProcessingSkippedReason ?? "none",
-                "hint_sample_rate": String(hintFormat.sampleRate),
-                "hint_channels": String(hintFormat.channelCount),
-            ]
-        )
-    }
-
-    /// Prepares SpeechAnalyzer and starts feeding it `audioFrames`, whichever capture path
-    /// produces them.
+    /// Prepares SpeechAnalyzer and starts feeding it `audioFrames`.
     private func startRecognizer(
         hintFormat: AVAudioFormat?,
-        audioFrames: AsyncStream<CapturedAudioFrame>,
-        reportsSpeechActivity: Bool
+        audioFrames: AsyncStream<CapturedAudioFrame>
     ) async throws {
         let locale = try await prepareTranscriberLocale()
         await recordStage(
@@ -344,7 +159,6 @@ public final class LiveSpeechAnalyzerTranscriptionSource: SessionAudioTranscript
                 "analysis_channels": String(analysisFormat.channelCount),
                 "hint_sample_rate": hintFormat.map { String($0.sampleRate) } ?? "none",
                 "hint_channels": hintFormat.map { String($0.channelCount) } ?? "none",
-                "capture": usesOwnCapture ? "source" : "session",
             ]
         )
 
@@ -355,16 +169,9 @@ public final class LiveSpeechAnalyzerTranscriptionSource: SessionAudioTranscript
             capturedInputContinuation = continuation
         }
 
-        var onSpeech: (@Sendable () -> Void)?
-        if reportsSpeechActivity {
-            onSpeech = { @Sendable [audioState, levelContinuation] in
-                levelContinuation.yield(audioState.updateSpeechActivity())
-            }
-        }
-        let speechHandler = onSpeech
         transcriberTask = Task { [continuation, transcriber, failureReporter] in
             do {
-                try await Self.forwardResults(of: transcriber, to: continuation, onSpeech: speechHandler)
+                try await Self.forwardResults(of: transcriber, to: continuation)
             } catch {
                 failureReporter.report(error, context: "Speech transcriber error")
             }
@@ -413,14 +220,12 @@ public final class LiveSpeechAnalyzerTranscriptionSource: SessionAudioTranscript
     /// Yields each non-empty result as volatile or finalized text, each finalized range once.
     private static func forwardResults(
         of transcriber: SpeechTranscriber,
-        to continuation: AsyncStream<CaptionResult>.Continuation,
-        onSpeech: (@Sendable () -> Void)?
+        to continuation: AsyncStream<CaptionResult>.Continuation
     ) async throws {
         var finalizedRanges = Set<String>()
         for try await result in transcriber.results {
             let text = String(result.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { continue }
-            onSpeech?()
             let finalized = SpeechResultFinalization.isFinalized(
                 range: result.range,
                 resultsFinalizationTime: result.resultsFinalizationTime
@@ -431,48 +236,6 @@ public final class LiveSpeechAnalyzerTranscriptionSource: SessionAudioTranscript
                 continuation.yield(.finalized(text))
             }
         }
-    }
-
-    /// Installs the tap with a nil format so the node's own format is used verbatim.
-    /// Passing a format that disagrees with the bus makes `installTap` raise an
-    /// Objective-C exception, which Swift cannot catch and which takes the app down.
-    private func installEngineTap(
-        on inputNode: AVAudioInputNode,
-        sink: AudioTapSink
-    ) throws {
-        inputNode.installTap(
-            onBus: 0,
-            bufferSize: bufferFrameCount,
-            format: nil,
-            block: makeAudioTapHandler(sink: sink)
-        )
-        isAudioEngineTapInstalled = true
-
-        do {
-            try audioEngine.start()
-        } catch {
-            throw AudioEngineConfigurationFailure(step: "engine_start", underlying: error)
-        }
-    }
-
-    private func recordCaptureFailure(
-        _ error: Error,
-        hintFormat: AVAudioFormat
-    ) async {
-        let nodeFormat = audioEngine.inputNode.outputFormat(forBus: 0)
-        await diagnostics.record(
-            category: "error",
-            name: "capture_failed",
-            fields: [
-                "step": (error as? AudioEngineConfigurationFailure)?.step ?? "unknown",
-                "message": error.localizedDescription,
-                "voice_processing_requested": String(requestedVoiceProcessingEnabled),
-                "node_sample_rate": String(nodeFormat.sampleRate),
-                "node_channels": String(nodeFormat.channelCount),
-                "hint_sample_rate": String(hintFormat.sampleRate),
-                "hint_channels": String(hintFormat.channelCount),
-            ]
-        )
     }
 
     private func recordStage(_ stage: String, fields: [String: String] = [:]) async {
@@ -579,58 +342,6 @@ public final class LiveSpeechAnalyzerTranscriptionSource: SessionAudioTranscript
         fields["installed_locales"] = installedLocales.isEmpty ? "none" : installedLocales
 
         await diagnostics.record(category: category, name: name, fields: fields)
-    }
-}
-
-struct AudioTapSink: @unchecked Sendable {
-    let levelContinuation: AsyncStream<AudioLevelSnapshot>.Continuation
-    let audioState: LiveAudioState
-    let captureContinuation: AsyncStream<CapturedAudioFrame>.Continuation
-    let telemetry: AudioCaptureTelemetry
-
-    func handle(buffer: AVAudioPCMBuffer) {
-        // One measurement pass serves both the meter and telemetry; this runs on the
-        // real-time audio thread, so the buffer is walked once.
-        let measurement = AudioLevelMeter.measure(from: buffer)
-        if let snapshot = audioState.updateRawLevel(
-            AudioLevelMeter.displayLevel(for: measurement),
-            observedCallbackFrameLength: Int(buffer.frameLength)
-        ) {
-            levelContinuation.yield(snapshot)
-        }
-
-        let frameCount = Int(buffer.frameLength)
-        guard let copiedBuffer = buffer.copyPCMBuffer() else {
-            telemetry.record(
-                frameCount: frameCount,
-                dropped: true,
-                measurement: measurement
-            )
-            return
-        }
-
-        let result = captureContinuation.yield(CapturedAudioFrame(buffer: copiedBuffer))
-        if case .dropped = result {
-            telemetry.record(
-                frameCount: frameCount,
-                dropped: true,
-                measurement: measurement
-            )
-        } else {
-            telemetry.record(
-                frameCount: frameCount,
-                dropped: false,
-                measurement: measurement
-            )
-        }
-    }
-}
-
-private func makeAudioTapHandler(
-    sink: AudioTapSink
-) -> (AVAudioPCMBuffer, AVAudioTime) -> Void {
-    { buffer, _ in
-        sink.handle(buffer: buffer)
     }
 }
 

@@ -436,7 +436,7 @@ private final class SharedMacOSAudioDeviceCapture: @unchecked Sendable {
         deviceID: AudioDeviceID
     ) throws -> AVAudioFormat {
         try validateInputStreamFormats(deviceID: deviceID)
-        let sampleRate = try sharedMacOSNominalSampleRate(
+        let sampleRate = try macOSNominalSampleRate(
             deviceID: deviceID
         )
         guard
@@ -644,7 +644,7 @@ private struct SharedMacOSFloatInput {
     let frameCount: Int
 }
 
-private func sharedMacOSNominalSampleRate(
+func macOSNominalSampleRate(
     deviceID: AudioDeviceID
 ) throws -> Double {
     var address = AudioObjectPropertyAddress(

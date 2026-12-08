@@ -82,6 +82,11 @@ For macOS use `-scheme Larmindon-macOS`. If `Project.swift` changes, regenerate 
   values `onDevice`/`server` must never change). Code outside the enum asks its capability
   properties (`consumesSessionAudio`, `reportsResultsDuringSilence`, `requiresCredential`,
   `credentialAccount`) and never compares cases.
+- **One capture path.** Every provider takes audio from `AudioCaptureSession` (created in
+  `CaptionSession.startWithSessionCapture`) through `SessionAudioTranscriptionSource`; no
+  source opens the microphone. Each provider's `levelMeter` picks what the meter colour
+  means. Apple's `SpeechDetector` still gates its own transcriber, but cannot serve as a
+  shared VAD stage (see `plans/vad-gating-plan.md`).
 - `CaptionSession` (`@MainActor @Observable`) owns the active `TranscriptionSource`
   (`live` = `LiveSpeechAnalyzerTranscriptionSource` or `SonioxTranscriptionSource`,
   `fake` = `FakeTranscriptionSource`), the `CaptionStore`, and the `AudioRouteManager`.
@@ -93,8 +98,8 @@ core feature. These constraints were established by debugging real failures; eac
 diagnostic signature in `larmindon-diagnostics-*` bundles.
 
 - **AVAudioEngine is only used for the system default input.** Every other device is read
-  directly through a Core Audio IOProc (`MacOSDirectAudioDeviceCapture` /
-  `SharedMacOSAudioDeviceCapture`), routed by `MacOSAudioCaptureStrategy.forDevice`.
+  directly through a Core Audio IOProc (`SharedMacOSAudioDeviceCapture`), routed by
+  `MacOSAudioCaptureStrategy.forDevice`.
   Setting `kAudioOutputUnitProperty_CurrentDevice` on the input node returns `noErr` but
   does **not** re-plumb the node — it keeps the previous device's format, so the tap
   installs at the wrong rate and `engine.start()` fails with

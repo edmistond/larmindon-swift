@@ -386,9 +386,6 @@ public final class CaptionSession {
                 else { return }
             } else {
                 try await source.start()
-                if let source = source as? LiveSpeechAnalyzerTranscriptionSource {
-                    activeVoiceProcessingEnabled = source.activeVoiceProcessingEnabled
-                }
             }
 
             guard generation == transitionGeneration,
@@ -735,8 +732,6 @@ public final class CaptionSession {
                 return LiveSpeechAnalyzerTranscriptionSource(
                     sensitivity: vadSensitivity,
                     inputDeviceID: routeManager.preferredInputDeviceID,
-                    bufferFrameCount: audioBufferFrameCount,
-                    voiceProcessingEnabled: requestedVoiceProcessingEnabled,
                     profanityFilterEnabled: profanityFilterEnabled
                 )
             case .soniox:
