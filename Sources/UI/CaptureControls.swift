@@ -104,7 +104,7 @@ struct CaptureStatusAppearance: Equatable {
 /// Its own view so status changes rebuild only this leaf.
 struct CaptureStatusLabel: View {
     let session: CaptionSession
-    let isSelectedModeConfigured: Bool
+    let credentialReadiness: CredentialReadiness
     let accent: Color
 
     var body: some View {
@@ -129,8 +129,15 @@ struct CaptureStatusLabel: View {
             }
             return "\(status.title) · \(activeMode.title)"
         }
-        if session.speechAnalyzerState != "Error", !isSelectedModeConfigured {
-            return "Soniox key required"
+        if session.speechAnalyzerState != "Error" {
+            switch credentialReadiness {
+            case .missing:
+                return "\(session.requestedMode.providerName) key required"
+            case .unreadable:
+                return "Keychain unavailable"
+            case .notRequired, .stored:
+                break
+            }
         }
         return "Stopped · \(mode)"
     }

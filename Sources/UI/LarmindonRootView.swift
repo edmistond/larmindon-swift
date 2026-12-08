@@ -30,10 +30,10 @@ public struct LarmindonRootView: View {
     @AppStorage(VoiceProcessingPreference.storageKey)
     private var voiceProcessingEnabled = VoiceProcessingPreference.defaultValue
 
-    /// Providers whose API key is stored. Cached so `body` never queries the Keychain,
+    /// Each provider's credential state. Cached so `body` never queries the Keychain,
     /// which is a call to another process. Refreshed on appear, when the app returns to the
     /// foreground, and when a key changes.
-    @State private var providersWithCredentials: Set<TranscriptionMode> = []
+    @State private var credentialReadiness: [TranscriptionMode: CredentialReadiness] = [:]
 
     public init(session: CaptionSession) {
         ThemePreference.migrateLegacySettings()
@@ -98,9 +98,8 @@ public struct LarmindonRootView: View {
     }
 
     private func refreshCredentialState() {
-        let store = KeychainProviderCredentialStore()
-        providersWithCredentials = Set(
-            TranscriptionMode.allCases.filter { $0.requiresCredential && store.hasCredential(for: $0) }
+        credentialReadiness = Dictionary(
+            uniqueKeysWithValues: TranscriptionMode.allCases.map { ($0, session.credentialReadiness(for: $0)) }
         )
     }
 
@@ -121,7 +120,7 @@ public struct LarmindonRootView: View {
 
                 CaptureStatusLabel(
                     session: session,
-                    isSelectedModeConfigured: isSelectedModeConfigured,
+                    credentialReadiness: selectedCredentialReadiness,
                     accent: accent
                 )
                 .fixedSize()
@@ -232,7 +231,7 @@ public struct LarmindonRootView: View {
         let metrics = layout.corner
         let statusLabel = CaptureStatusLabel(
             session: session,
-            isSelectedModeConfigured: isSelectedModeConfigured,
+            credentialReadiness: selectedCredentialReadiness,
             accent: accent
         )
 
@@ -380,8 +379,14 @@ public struct LarmindonRootView: View {
         activeTheme.palette.tint ?? .accentColor
     }
 
+    /// Until the first refresh, a provider that needs a key reads as missing.
+    private var selectedCredentialReadiness: CredentialReadiness {
+        credentialReadiness[transcriptionMode]
+            ?? (transcriptionMode.requiresCredential ? .missing : .notRequired)
+    }
+
     private var isSelectedModeConfigured: Bool {
-        !transcriptionMode.requiresCredential || providersWithCredentials.contains(transcriptionMode)
+        selectedCredentialReadiness.canStart
     }
 
     private var rootBackground: Color {

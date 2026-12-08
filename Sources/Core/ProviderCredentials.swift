@@ -8,6 +8,38 @@ public protocol ProviderCredentialStore: Sendable {
     func removeCredential(for provider: TranscriptionMode) throws
 }
 
+/// Whether a provider's credential lets it start, keeping a Keychain failure distinct from
+/// a key that was never saved: the first needs a different fix than the second.
+public enum CredentialReadiness: Equatable, Sendable {
+    /// The provider needs no credential.
+    case notRequired
+    case stored
+    case missing
+    /// The Keychain refused the read. Carries its message.
+    case unreadable(String)
+
+    public var canStart: Bool {
+        switch self {
+        case .notRequired, .stored: return true
+        case .missing, .unreadable: return false
+        }
+    }
+}
+
+extension ProviderCredentialStore {
+    public func readiness(for provider: TranscriptionMode) -> CredentialReadiness {
+        guard provider.requiresCredential else { return .notRequired }
+        do {
+            guard let credential = try credential(for: provider), !credential.isEmpty else {
+                return .missing
+            }
+            return .stored
+        } catch {
+            return .unreadable(error.localizedDescription)
+        }
+    }
+}
+
 extension Notification.Name {
     /// Posted after a provider credential is saved or removed, so views that cache whether
     /// one exists can refresh instead of querying the Keychain on every redraw.

@@ -190,6 +190,12 @@ public final class CaptionSession {
         #endif
     }
 
+    /// Asks the session's credential store, the same one Start uses. A Keychain read, so
+    /// call it when credentials may have changed, not from a view body.
+    public func credentialReadiness(for provider: TranscriptionMode) -> CredentialReadiness {
+        credentialStore.readiness(for: provider)
+    }
+
     /// Includes transitions before `isRunning` becomes true and interrupted sessions.
     public var canStartIfIdle: Bool {
         !store.isRunning && transitionTask == nil && localStopTask == nil && !isInterrupted

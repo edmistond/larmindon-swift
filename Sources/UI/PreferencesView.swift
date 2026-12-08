@@ -26,7 +26,7 @@ public struct PreferencesView: View {
     private var sonioxFLACSampleRateRaw = SonioxFLACSampleRate.defaultValue.rawValue
 
     @State private var sonioxAPIKey = ""
-    @State private var hasSonioxCredential = false
+    @State private var sonioxCredential = CredentialReadiness.missing
     @State private var credentialMessage: String?
     private let credentialStore = KeychainProviderCredentialStore()
 
@@ -165,6 +165,10 @@ public struct PreferencesView: View {
                                 ? Color.secondary
                                 : Color.red
                         )
+                } else if case .unreadable(let message) = sonioxCredential {
+                    Text("Couldn’t read the saved key from Keychain: \(message)")
+                        .font(.caption)
+                        .foregroundStyle(Color.red)
                 } else {
                     Text(
                         hasSonioxCredential
@@ -216,7 +220,7 @@ public struct PreferencesView: View {
                 for: .soniox
             )
             sonioxAPIKey = ""
-            hasSonioxCredential = true
+            sonioxCredential = .stored
             credentialMessage =
                 "Key saved. It will be validated on the first Soniox connection."
         } catch {
@@ -229,7 +233,7 @@ public struct PreferencesView: View {
         do {
             try credentialStore.removeCredential(for: .soniox)
             sonioxAPIKey = ""
-            hasSonioxCredential = false
+            sonioxCredential = .missing
             credentialMessage = "Soniox key removed."
         } catch {
             credentialMessage = error.localizedDescription
@@ -237,8 +241,10 @@ public struct PreferencesView: View {
     }
 
     private func refreshCredentialState() {
-        hasSonioxCredential = credentialStore.hasCredential(for: .soniox)
+        sonioxCredential = credentialStore.readiness(for: .soniox)
     }
+
+    private var hasSonioxCredential: Bool { sonioxCredential == .stored }
 
     private var audioBufferFrameCountBinding: Binding<Double> {
         Binding {
