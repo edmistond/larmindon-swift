@@ -163,7 +163,7 @@
           <li><a href="#references">Evidence &amp; references</a></li>
         </ol>
       </nav>
-      <p class="rail-note">Phases 01–02 implemented.<br>Phase G in progress: G1–G2 done.<br>Remaining phases are proposed.<br><br>Self-contained · works offline · print styles included</p>
+      <p class="rail-note">Phases 01–02 implemented.<br>Phase G in progress: G1–G4 done.<br>Remaining phases are proposed.<br><br>Self-contained · works offline · print styles included</p>
     </aside>
 
     <main id="main">
@@ -173,7 +173,7 @@
         <p class="lede">A maintenance and modularization plan for Larmindon, preparing the audio pipeline and speech-provider boundaries for what comes next.</p>
         <div class="meta">
           <span><strong>Prepared</strong> <time datetime="2026-09-18">18 September 2026</time></span>
-          <span><strong>Status</strong> 01–02 implemented; G in progress (G1–G2 done)</span>
+          <span><strong>Status</strong> 01–02 implemented; G in progress (G1–G4 done; G4 awaiting device check)</span>
           <span><strong>Audited revision</strong> <code>fe9eeb1</code></span>
           <span><strong>Revised</strong> <time datetime="2026-12-08">8 December 2026</time>, merging the <a href="code-quality-findings.md">December findings</a> (checked at <code>4c06fbe</code>)</span>
           <span><a href="#glossary">Glossary</a></span>
@@ -350,7 +350,7 @@
           <p>This is the only item in the review certain to reduce work on every caption update, which also means fewer screen redraws and less battery.</p>
           <p class="acceptance"><strong>Acceptance:</strong> unit tests pass; Instruments' SwiftUI view-body counts show the root body no longer re-evaluating on volatile updates; the Copy/Export menu item still enables and disables correctly; Settings shows the credential state correctly after adding and removing a key.</p>
           <p class="evidence">Evidence: <a href="../Sources/UI/LarmindonRootView.swift">LarmindonRootView.swift</a> (<code>captions</code>, <code>isSelectedModeConfigured</code>); <a href="../Sources/App/LarmindonApp.swift">LarmindonApp.swift</a> (<code>TranscriptCommands</code>).</p>
-          <p class="evidence"><strong>Implemented 8 December 2026 (<code>bb35882</code>):</strong> a <code>CaptionArea</code> leaf view now owns the banner, caption list, and undo toast. The credential check is cached in <code>@State</code> and refreshed on appear, on return to the foreground, and on a <code>providerCredentialsDidChange</code> notification that the Keychain store posts on save and remove. The menu item tests the new <code>CaptionStore.isEmpty</code>. Lint, macOS and iOS tests, and unsigned builds pass. <strong>Still open:</strong> Instruments body counts and a device check of key save/remove, the banner's Open Settings button, and the Copy menu item.</p>
+          <p class="evidence"><strong>Implemented 8 December 2026 (<code>bb35882</code>):</strong> a <code>CaptionArea</code> leaf view now owns the banner, caption list, and undo toast. The credential check is cached in <code>@State</code> and refreshed on appear, on return to the foreground, and on a <code>providerCredentialsDidChange</code> notification that the Keychain store posts on save and remove. The menu item tests the new <code>CaptionStore.isEmpty</code>. Lint, macOS and iOS tests, and unsigned builds pass. <strong>Device-verified 8 December 2026</strong> on Soniox and on-device. <strong>Still open:</strong> Instruments body counts.</p>
         </article>
         <article class="work" id="task-g2">
           <span class="work-id">G2 · Hygiene batch · Implemented</span>
@@ -363,21 +363,23 @@
             <li>If G5 is not done, correct the comment at the top of <code>CaptionDisplayView</code> that claims a volatile update “re-diffs only the tail”.</li>
           </ul>
           <p class="acceptance"><strong>Acceptance:</strong> <code>./scripts/check.sh</code> passes; route-change diagnostics still record one route entry per change.</p>
-          <p class="evidence"><strong>Implemented 8 December 2026</strong>, one checkpoint per item (<code>171017b</code>, <code>437834f</code>, <code>48c906c</code>, <code>fa4bd71</code>, <code>102dd21</code>). The shared provider is <code>AudioConverterInputProvider</code>; the single default-input helper now lives with route management in <code>AudioRouteManager.swift</code>. The route-change <code>Task</code> stays, because recording the route is asynchronous; only the second refresh was removed, and capture start still refreshes before recording. The <code>CaptionDisplayView</code> comment now describes current behavior and points to G5. Full local gate passes. <strong>Still open:</strong> a diagnostics bundle from a device showing route entries unchanged.</p>
+          <p class="evidence"><strong>Implemented 8 December 2026</strong>, one checkpoint per item (<code>171017b</code>, <code>437834f</code>, <code>48c906c</code>, <code>fa4bd71</code>, <code>102dd21</code>). The shared provider is <code>AudioConverterInputProvider</code>; the single default-input helper now lives with route management in <code>AudioRouteManager.swift</code>. The route-change <code>Task</code> stays, because recording the route is asynchronous; only the second refresh was removed, and capture start still refreshes before recording. The <code>CaptionDisplayView</code> comment now describes current behavior and points to G5. Full local gate passes. <strong>Device-verified 8 December 2026</strong> on Soniox and on-device.</p>
         </article>
         <article class="work" id="task-g3">
-          <span class="work-id">G3 · Pure file moves · Very low risk</span>
+          <span class="work-id">G3 · Pure file moves · Implemented</span>
           <h3>Put types in files named for them.</h3>
           <p>Three oversized files hold types unrelated to their names. <code>LiveSpeechAnalyzerTranscriptionSource.swift</code> carries about 480 lines of macOS Core Audio capture. <code>SonioxTranscriptionSource.swift</code> carries the sentence accumulator, the speaker formatter, and the PCM (raw sample) converter. <code>CaptionSession.swift</code> carries <code>MicrophoneConfigurationStore</code>. Move each out, one checkpoint per source file, with no edits beyond access control where the compiler requires it.</p>
           <p>This makes later diffs smaller, gives a FluidAudio adapter a clear model to copy, and is the first step of 04A anyway. Do not extract stages from <code>performStart</code> for their own sake; its generation guards read better in one place.</p>
           <p class="acceptance"><strong>Acceptance:</strong> <code>./scripts/check.sh</code> passes; each diff is moves only; <code>Package.swift</code> and <code>Project.swift</code> both pick up the new files.</p>
+          <p class="evidence"><strong>Implemented 8 December 2026</strong>, one checkpoint per source file (<code>74af0b5</code>, <code>3c686f5</code>, <code>f8dcf1c</code>). New files: <code>MacOSDirectAudioDeviceCapture.swift</code> (strategy, direct capture, Core Audio helpers), <code>SonioxSentenceAccumulator.swift</code>, <code>SonioxSpeakerSegmentFormatter.swift</code>, <code>SonioxPCMConverter.swift</code>, <code>MicrophoneConfigurationStore.swift</code>. Only access changes: file-scope <code>private</code> became internal for the moved macOS types, <code>MicrophoneConfigurationStore</code>, and three types the moved capture shares with the on-device source (<code>AudioTapSink</code>, <code>CapturedAudioBuffer</code>, <code>LiveAudioState</code>). Both build descriptions glob <code>Sources/SpeechPipeline/**</code>, so neither needed editing. The three source files are now 673, 983, and 1,258 lines. Full local gate passes. <strong>Still open:</strong> device build (no behavior change expected).</p>
         </article>
         <article class="work" id="task-g4">
-          <span class="work-id">G4 · Throttle on-device level snapshots · Low risk, needs the phone</span>
+          <span class="work-id">G4 · Throttle on-device level snapshots · Implemented, awaiting device check</span>
           <h3>Stop waking the main actor 62 times a second.</h3>
           <p>In on-device mode the tap publishes a level snapshot on every audio callback, about 62 a second at 768 frames, for the whole session. Each wakes the main actor to update <code>CaptureStatusTracker</code>, whose thresholds are in seconds, and then <code>publishAudioLevels</code> drops about two thirds of them under its own 50 ms throttle. The main screen shows no meter; only the Microphone panel reads these values. Server mode already publishes four a second.</p>
           <p>Give <code>LiveAudioState</code> the same shape as <code>ServerAudioLevelReporter</code>: publish immediately when speech state or buffer size changes, otherwise at most 20 a second. Use monotonic uptime instead of creating several <code>Date</code> values per callback. Keep the Apple meter's speech-activity meaning; this changes how often it reports, not what it reports.</p>
           <p class="acceptance"><strong>Acceptance:</strong> new reporter tests cover immediate publish on state change and the rate cap; on the phone, the Microphone panel meter and the capture status still track speech. The battery effect is theorized: compare <code>ProcessEnergyReading</code> across two on-device sessions before and after.</p>
+          <p class="evidence"><strong>Implemented 8 December 2026 (<code>3268818</code>).</strong> <code>LiveAudioState.updateRawLevel</code> returns a snapshot only on a change in speech state or callback size, or after 50 ms; the tap yields only those. In practice that is about 16 a second, because 16 ms callbacks cross the 50 ms mark every fourth callback. Smoothing still runs on every callback, so attack and decay match the old meter. Recognized results still publish immediately. Timestamps use <code>systemUptime</code>. Five new <code>LiveAudioStateTests</code> cover the cap, the 62-callback rate, immediate publish on size change and speech end, and smoothing parity. Full local gate passes. <strong>Still open:</strong> on the phone, the Microphone panel meter and capture status still track speech; energy comparison.</p>
         </article>
         <article class="work" id="task-g5">
           <span class="work-id">G5 · Make a partial-caption update cost the same at hour three · Medium risk, needs the phone</span>
@@ -547,12 +549,12 @@
             <tbody>
               <tr><td>1 ✓</td><td><a href="#task-g1">G1</a> root observation, credential cache, menu item · <strong>done</strong></td><td>Low</td><td>Unit tests; body re-evaluations in Instruments</td></tr>
               <tr><td>2 ✓</td><td><a href="#task-g2">G2</a> hygiene batch · <strong>done</strong></td><td>Very low</td><td><code>./scripts/check.sh</code></td></tr>
-              <tr><td>3</td><td><a href="#task-g3">G3</a> file moves</td><td>Very low</td><td><code>./scripts/check.sh</code>; one checkpoint per file</td></tr>
+              <tr><td>3 ✓</td><td><a href="#task-g3">G3</a> file moves · <strong>done</strong></td><td>Very low</td><td><code>./scripts/check.sh</code>; one checkpoint per file</td></tr>
               <tr><td>4</td><td><a href="#task-3a">03A</a> typed settings; mode enum becomes the provider list</td><td>Medium</td><td>Preference and restart tests; stored values resolve identically</td></tr>
               <tr><td>5</td><td><a href="#task-3d">03D</a> typed state and notices</td><td>Medium</td><td>Interruption/restart tests plus new notice-clearing tests</td></tr>
               <tr><td>6</td><td><a href="#task-3b">03B</a> audio-input capability, fake second provider</td><td>Medium</td><td>Lifecycle tests through the fake provider</td></tr>
               <tr><td>7</td><td>FluidAudio adapter on the 03B seam, with <a href="#task-3c">03C</a> contract tests</td><td>Medium, needs hardware</td><td>Contract tests; on-device sessions on the phone and Mac</td></tr>
-              <tr><td>Any time</td><td><a href="#task-g4">G4</a> level throttle and <a href="#task-g5">G5</a> finalized-list isolation</td><td>Low / medium</td><td>Phone pass each; independent of the provider work</td></tr>
+              <tr><td>Any time</td><td><a href="#task-g4">G4</a> level throttle (<strong>done</strong>, awaiting device check) and <a href="#task-g5">G5</a> finalized-list isolation</td><td>Low / medium</td><td>Phone pass each; independent of the provider work</td></tr>
               <tr><td>Later</td><td>04A–04C, including encoding off the main actor; 05A–05B</td><td>High, hardware-sensitive</td><td>As those tasks specify</td></tr>
             </tbody>
           </table>
