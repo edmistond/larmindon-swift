@@ -560,6 +560,15 @@
             <li><strong>Noise suppression last.</strong> The car's own DSP has already suppressed noise; a second suppressor can add artifacts that hurt recognition. Measure it, do not assume it.</li>
             <li><strong>If processing plateaus,</strong> the remaining gap may be the model. A second on-device recognizer (for example through FluidAudio) is then the lever, and the shared capture path already supports it.</li>
           </ul>
+          <h4>Design constraint: settings per input and per provider</h4>
+          <p>Added 8 December 2026, not to be built until 04F evidence supports a specific rule (for example, a higher high-pass in the car). The stage configuration must be able to vary by input as well as by provider:</p>
+          <ul>
+            <li><strong>Layers:</strong> global defaults, then per provider, then per input type, then per specific input. Each layer overrides only the settings it names.</li>
+            <li><strong>Match input type first.</strong> iOS port types (<code>CarAudio</code> for CarPlay, <code>BluetoothHFP</code>, <code>MicrophoneBuiltIn</code>, <code>USBAudio</code>) are stable and already recorded as <code>active_input_kind</code>. Names (“L-Phonak hearing aid”) identify one device but can be renamed, and a car's name need not say CarPlay.</li>
+            <li><strong>Resolve at every capture start and restart,</strong> not only at Start: getting into the car mid-session changes the input.</li>
+            <li><strong>Record the resolution:</strong> the profile and the rule that chose it go into <code>processing_started</code> and the recording metadata, so 04F can score each rule.</li>
+            <li><strong>Precedent:</strong> <code>MicrophoneConfigurationStore</code> already keeps polar pattern and data source per input.</li>
+          </ul>
           <p>Judge every stage by captions and speaker labels, using 04D replays plus field use, never by how the audio sounds. Apple voice processing stays selectable as the baseline to beat: it measurably helped Soniox with Opus in field use.</p>
           <p class="acceptance"><strong>Acceptance (per stage):</strong> bypass is bit-identical; the stage runs off the main actor within the agreed latency budget; replay comparisons against the voice-processing baseline are recorded with their settings.</p>
         </article>
