@@ -163,7 +163,7 @@
           <li><a href="#references">Evidence &amp; references</a></li>
         </ol>
       </nav>
-      <p class="rail-note">Phases 01–02 implemented.<br>Phase G added 8 December 2026.<br>Remaining phases are proposed.<br><br>Self-contained · works offline · print styles included</p>
+      <p class="rail-note">Phases 01–02 implemented.<br>Phase G in progress: G1–G2 done.<br>Remaining phases are proposed.<br><br>Self-contained · works offline · print styles included</p>
     </aside>
 
     <main id="main">
@@ -173,7 +173,7 @@
         <p class="lede">A maintenance and modularization plan for Larmindon, preparing the audio pipeline and speech-provider boundaries for what comes next.</p>
         <div class="meta">
           <span><strong>Prepared</strong> <time datetime="2026-09-18">18 September 2026</time></span>
-          <span><strong>Status</strong> 01–02 implemented; G proposed</span>
+          <span><strong>Status</strong> 01–02 implemented; G in progress (G1–G2 done)</span>
           <span><strong>Audited revision</strong> <code>fe9eeb1</code></span>
           <span><strong>Revised</strong> <time datetime="2026-12-08">8 December 2026</time>, merging the <a href="code-quality-findings.md">December findings</a> (checked at <code>4c06fbe</code>)</span>
           <span><a href="#glossary">Glossary</a></span>
@@ -343,16 +343,17 @@
         <p class="dependency">Prerequisites: none beyond the Phase 01 checks. Lettered rather than numbered so the existing 03–05 task identifiers stay stable. G1–G3 need no hardware and take about half a day; G4 and G5 need a pass on the phone.</p>
         <p>These come from the <a href="code-quality-findings.md">December findings</a>, keeping only items that were verified in the code and are cheap. None of them changes what audio reaches a recognizer: no sample-rate, bitrate, buffer-size, drop-policy, or gating changes. Each is its own checkpoint.</p>
         <article class="work" id="task-g1">
-          <span class="work-id">G1 · Stop the root view observing captions · Low risk</span>
+          <span class="work-id">G1 · Stop the root view observing captions · Implemented</span>
           <h3>Caption updates should not rebuild the whole screen.</h3>
           <p><code>LarmindonRootView</code> has a computed <code>captions</code> property that reads <code>session.store.finalizedChunks</code> and <code>volatileCaptions</code>. Because it is read inside the root <code>body</code>, every partial caption re-runs the whole root view, toolbar included. That undoes the leaf-view extraction already done for the status label and clear buttons. Move those reads into a small leaf view that wraps <code>CaptionDisplayView</code>.</p>
           <p>Two problems ride along. <code>isSelectedModeConfigured</code> is read three times per root body pass and makes a Keychain lookup (<code>SecItemCopyMatching</code>, an inter-process call) each time in server mode; cache the result and refresh it when Settings closes or the credential changes. On macOS, <code>TranscriptCommands</code> builds the entire transcript string through <code>fullTranscript</code> only to test <code>.isEmpty</code>; test the two collections instead.</p>
           <p>This is the only item in the review certain to reduce work on every caption update, which also means fewer screen redraws and less battery.</p>
           <p class="acceptance"><strong>Acceptance:</strong> unit tests pass; Instruments' SwiftUI view-body counts show the root body no longer re-evaluating on volatile updates; the Copy/Export menu item still enables and disables correctly; Settings shows the credential state correctly after adding and removing a key.</p>
           <p class="evidence">Evidence: <a href="../Sources/UI/LarmindonRootView.swift">LarmindonRootView.swift</a> (<code>captions</code>, <code>isSelectedModeConfigured</code>); <a href="../Sources/App/LarmindonApp.swift">LarmindonApp.swift</a> (<code>TranscriptCommands</code>).</p>
+          <p class="evidence"><strong>Implemented 8 December 2026 (<code>bb35882</code>):</strong> a <code>CaptionArea</code> leaf view now owns the banner, caption list, and undo toast. The credential check is cached in <code>@State</code> and refreshed on appear, on return to the foreground, and on a <code>providerCredentialsDidChange</code> notification that the Keychain store posts on save and remove. The menu item tests the new <code>CaptionStore.isEmpty</code>. Lint, macOS and iOS tests, and unsigned builds pass. <strong>Still open:</strong> Instruments body counts and a device check of key save/remove, the banner's Open Settings button, and the Copy menu item.</p>
         </article>
         <article class="work" id="task-g2">
-          <span class="work-id">G2 · Hygiene batch · Very low risk</span>
+          <span class="work-id">G2 · Hygiene batch · Implemented</span>
           <h3>Small, verified fixes with no behavior change.</h3>
           <ul>
             <li><code>LiveSpeechAnalyzerTranscriptionSource.stop()</code> never calls <code>levelContinuation.finish()</code>, unlike <code>AudioCaptureSession.stop()</code>. Harmless today because <code>CaptionSession</code> cancels its level task, but a new consumer would hang.</li>
@@ -362,6 +363,7 @@
             <li>If G5 is not done, correct the comment at the top of <code>CaptionDisplayView</code> that claims a volatile update “re-diffs only the tail”.</li>
           </ul>
           <p class="acceptance"><strong>Acceptance:</strong> <code>./scripts/check.sh</code> passes; route-change diagnostics still record one route entry per change.</p>
+          <p class="evidence"><strong>Implemented 8 December 2026</strong>, one checkpoint per item (<code>171017b</code>, <code>437834f</code>, <code>48c906c</code>, <code>fa4bd71</code>, <code>102dd21</code>). The shared provider is <code>AudioConverterInputProvider</code>; the single default-input helper now lives with route management in <code>AudioRouteManager.swift</code>. The route-change <code>Task</code> stays, because recording the route is asynchronous; only the second refresh was removed, and capture start still refreshes before recording. The <code>CaptionDisplayView</code> comment now describes current behavior and points to G5. Full local gate passes. <strong>Still open:</strong> a diagnostics bundle from a device showing route entries unchanged.</p>
         </article>
         <article class="work" id="task-g3">
           <span class="work-id">G3 · Pure file moves · Very low risk</span>
@@ -543,8 +545,8 @@
             <caption>Proposed order, December 2026</caption>
             <thead><tr><th scope="col">Step</th><th scope="col">Change</th><th scope="col">Risk</th><th scope="col">How to verify</th></tr></thead>
             <tbody>
-              <tr><td>1</td><td><a href="#task-g1">G1</a> root observation, credential cache, menu item</td><td>Low</td><td>Unit tests; body re-evaluations in Instruments</td></tr>
-              <tr><td>2</td><td><a href="#task-g2">G2</a> hygiene batch</td><td>Very low</td><td><code>./scripts/check.sh</code></td></tr>
+              <tr><td>1 ✓</td><td><a href="#task-g1">G1</a> root observation, credential cache, menu item · <strong>done</strong></td><td>Low</td><td>Unit tests; body re-evaluations in Instruments</td></tr>
+              <tr><td>2 ✓</td><td><a href="#task-g2">G2</a> hygiene batch · <strong>done</strong></td><td>Very low</td><td><code>./scripts/check.sh</code></td></tr>
               <tr><td>3</td><td><a href="#task-g3">G3</a> file moves</td><td>Very low</td><td><code>./scripts/check.sh</code>; one checkpoint per file</td></tr>
               <tr><td>4</td><td><a href="#task-3a">03A</a> typed settings; mode enum becomes the provider list</td><td>Medium</td><td>Preference and restart tests; stored values resolve identically</td></tr>
               <tr><td>5</td><td><a href="#task-3d">03D</a> typed state and notices</td><td>Medium</td><td>Interruption/restart tests plus new notice-clearing tests</td></tr>
