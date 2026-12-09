@@ -111,7 +111,8 @@ final class SonioxTranscriptionSourceTests: XCTestCase {
         await delay.advance(by: .seconds(5))
         await stopTask.value
         let closeCodes = await transport.closeCodes
-        XCTAssertTrue(closeCodes.contains(.goingAway))
+        // 1000: a stop ends the stream rather than leaving it open for a reconnect.
+        XCTAssertTrue(closeCodes.contains(.normalClosure))
         var results: [CaptionResult] = []
         for await result in source.results { results.append(result) }
         XCTAssertFalse(

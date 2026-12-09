@@ -129,3 +129,13 @@ works, but the server treats zero-length binary as an empty audio chunk, never s
 purpose: a second stop arriving mid-finish would fall through to `cancel()` and discard
 those final tokens. `CaptionSession.stopActive` also clears user-visible state *before*
 awaiting teardown, so Stop registers on the first press.
+
+### Soniox stream resume
+
+Streams start with `enable_reconnect`. A dropped connection first tries to rejoin the same
+stream (`SonioxRealtimeClient.resume(using:)`) for Soniox's 20 s idle window, replaying
+whatever the server never acknowledged, then falls back to a fresh stream. Close codes
+matter: **1000 ends the stream** server-side, anything else leaves it waiting (and billed)
+for a reconnect. So abandoning a dropped socket uses 1001, and every deliberate
+`cancel()` uses 1000. Resume is only for drops: Stop never rejoins, and each Start is a
+new stream.

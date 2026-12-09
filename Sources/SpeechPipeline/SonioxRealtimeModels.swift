@@ -18,6 +18,10 @@ public struct SonioxRealtimeConfiguration: Encodable, Equatable, Sendable,
     public var endpointDetectionEnabled: Bool
     public var clientReferenceID: String?
     public var context: SonioxContext?
+    /// Asks Soniox for a reconnect token, so a dropped connection can rejoin the same
+    /// stream instead of starting a new one. The client then keeps every message it sends
+    /// until a pong confirms the server has it.
+    public var reconnectEnabled: Bool
 
     public init(
         apiKey: String,
@@ -31,7 +35,8 @@ public struct SonioxRealtimeConfiguration: Encodable, Equatable, Sendable,
         languageIdentificationEnabled: Bool = false,
         endpointDetectionEnabled: Bool = false,
         clientReferenceID: String? = nil,
-        context: SonioxContext? = nil
+        context: SonioxContext? = nil,
+        reconnectEnabled: Bool = false
     ) {
         self.apiKey = apiKey
         self.model = model
@@ -45,6 +50,7 @@ public struct SonioxRealtimeConfiguration: Encodable, Equatable, Sendable,
         self.endpointDetectionEnabled = endpointDetectionEnabled
         self.clientReferenceID = clientReferenceID
         self.context = context
+        self.reconnectEnabled = reconnectEnabled
     }
 
     public var debugDescription: String {
@@ -94,6 +100,7 @@ public struct SonioxRealtimeConfiguration: Encodable, Equatable, Sendable,
         case endpointDetectionEnabled = "enable_endpoint_detection"
         case clientReferenceID = "client_reference_id"
         case context
+        case reconnectEnabled = "enable_reconnect"
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -113,6 +120,9 @@ public struct SonioxRealtimeConfiguration: Encodable, Equatable, Sendable,
         try container.encode(endpointDetectionEnabled, forKey: .endpointDetectionEnabled)
         try container.encodeIfPresent(clientReferenceID, forKey: .clientReferenceID)
         try container.encodeIfPresent(context, forKey: .context)
+        if reconnectEnabled {
+            try container.encode(true, forKey: .reconnectEnabled)
+        }
     }
 }
 
@@ -240,6 +250,11 @@ public struct SonioxStreamCompletion: Equatable, Sendable {
 public enum SonioxRealtimeEvent: Equatable, Sendable {
     case transcript(SonioxTranscriptUpdate)
     case finished(SonioxStreamCompletion)
+    /// The server answered a ping. Carries nothing, but proves the socket is alive.
+    case heartbeat
+    /// The connection dropped, but the stream can be rejoined with `resume(using:)`. The
+    /// event stream stays open; until then, audio is kept for replay rather than sent.
+    case interrupted(SonioxRealtimeClientError)
 }
 
 public enum SonioxRetryDisposition: Equatable, Sendable {
@@ -262,6 +277,13 @@ public struct SonioxProviderError: LocalizedError, Equatable, Sendable {
         default:
             return .doNotRetry
         }
+    }
+
+    /// For a refused reconnect: whether trying again with the newest token can work. Soniox
+    /// ends the messages that rule it out with "Start a new stream".
+    public var allowsAnotherReconnect: Bool {
+        guard type == "reconnect_failed" else { return false }
+        return !message.contains("Start a new stream") && !message.contains("not available")
     }
 
     public var errorDescription: String? {
@@ -294,6 +316,8 @@ public enum SonioxRealtimeClientError: LocalizedError, Equatable, Sendable {
     case invalidResponse(String)
     case provider(SonioxProviderError)
     case transport(String)
+    /// A dropped stream can't be rejoined; only a new stream can carry on.
+    case resumeUnavailable(String)
     case cancelled
 
     public var errorDescription: String? {
@@ -312,6 +336,8 @@ public enum SonioxRealtimeClientError: LocalizedError, Equatable, Sendable {
             return error.localizedDescription
         case .transport(let message):
             return "The Soniox transport failed: \(message)"
+        case .resumeUnavailable(let message):
+            return "The Soniox stream could not be rejoined: \(message)"
         case .cancelled:
             return "The Soniox transcription session was cancelled."
         }
@@ -328,8 +354,23 @@ struct SonioxWireResponse: Decodable {
     var errorMessage: String?
     var moreInfo: URL?
     var requestID: String?
+    /// Control messages (`reconnect`, `reconnected`, `pong`) carry a type; transcription
+    /// responses don't.
+    var type: String?
+    /// Numbers every transcription response from 1, on a stream with reconnect enabled.
+    var sequence: Int?
+    var reconnectToken: String?
+    var reconnectURL: URL?
+    var lastRequest: Int?
+    var pingID: Int?
 
     private enum CodingKeys: String, CodingKey {
+        case type
+        case sequence = "seq"
+        case reconnectToken = "reconnect_token"
+        case reconnectURL = "reconnect_url"
+        case lastRequest = "last_request"
+        case pingID = "id"
         case tokens
         case finalAudioProcessedMilliseconds = "final_audio_proc_ms"
         case totalAudioProcessedMilliseconds = "total_audio_proc_ms"
@@ -371,5 +412,11 @@ struct SonioxWireResponse: Decodable {
         )
         moreInfo = try container.decodeIfPresent(URL.self, forKey: .moreInfo)
         requestID = try container.decodeIfPresent(String.self, forKey: .requestID)
+        type = try container.decodeIfPresent(String.self, forKey: .type)
+        sequence = try container.decodeIfPresent(Int.self, forKey: .sequence)
+        reconnectToken = try container.decodeIfPresent(String.self, forKey: .reconnectToken)
+        reconnectURL = try container.decodeIfPresent(URL.self, forKey: .reconnectURL)
+        lastRequest = try container.decodeIfPresent(Int.self, forKey: .lastRequest)
+        pingID = try container.decodeIfPresent(Int.self, forKey: .pingID)
     }
 }

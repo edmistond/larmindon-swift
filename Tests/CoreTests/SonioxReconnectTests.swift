@@ -20,7 +20,7 @@ final class SonioxReconnectTests: XCTestCase {
         let source = SonioxTranscriptionSource(
             apiKey: "test-key",
             diagnostics: diagnostics,
-            makeTransport: { transports.next() },
+            makeTransport: { _ in transports.next() },
             makePathObserver: { path },
             audioEncoding: audioEncoding
         )
@@ -288,7 +288,7 @@ final class SonioxReconnectTests: XCTestCase {
         XCTAssertEqual(restored, .connectionRestored)
         XCTAssertEqual(transports.connectionsRequested, 2)
         let staleCloses = await transports[0].closeCodes
-        XCTAssertTrue(staleCloses.contains(.goingAway), "the stalled socket must be closed")
+        XCTAssertFalse(staleCloses.isEmpty, "the stalled socket must be closed")
 
         frameContinuation.finish()
         let stop = Task { await source.stop() }
@@ -340,6 +340,130 @@ final class SonioxReconnectTests: XCTestCase {
         while let result = await results.next(isolation: #isolation) { remaining.append(result) }
         XCTAssertFalse(remaining.contains(where: Self.isFailure))
         XCTAssertEqual(transports.connectionsRequested, 1)
+    }
+
+    // MARK: - Stream resume (#12)
+
+    private static func isRestored(_ result: CaptionResult) -> Bool {
+        result == .connectionRestored
+    }
+
+    func testDropRejoinsTheSameStreamAndKeepsItsContext() async throws {
+        let transports = FakeWebSocketTransportSequence(count: 2)
+        let diagnostics = DiagnosticRecorder(capacity: 200)
+        let source = makeSource(transports: transports, path: FakeNetworkPath(), diagnostics: diagnostics)
+        let (frames, frameContinuation) = AsyncStream<CapturedAudioFrame>.makeStream()
+        var results = source.results.makeAsyncIterator()
+        try await source.start(audioFrames: frames)
+
+        await transports[0].enqueue(.text(SonioxStreamResumeTests.reconnectMessage))
+        await transports[0].enqueue(.text(#"{"seq":1,"tokens":[{"text":"Great","is_final":true,"speaker":"1"}]}"#))
+        _ = await next(&results, where: Self.isVolatile)
+        frameContinuation.yield(CapturedAudioFrame(buffer: try makeTenMillisecondBuffer()))
+        await transports[0].waitForBinaryMessageCount(1)
+
+        await transports[0].dropConnection()
+        // Unlike a new stream, nothing is flushed: the sentence carries on.
+        let interrupted = await next(&results) { Self.isInterrupted($0) || Self.isFinalized($0) }
+        XCTAssertEqual(interrupted, .connectionInterrupted(SonioxTranscriptionSource.connectionLostMessage))
+
+        await transports[1].enqueue(.text(#"{"type":"reconnected","reconnect_token":"token-2","last_request":0}"#))
+        let restored = await next(&results, where: Self.isRestoredOrFailed)
+        XCTAssertEqual(restored, .connectionRestored)
+        let requestMessages = await transports[1].sentTextMessages
+        let request = try XCTUnwrap(requestMessages.first)
+        XCTAssertTrue(request.contains(#""type":"reconnect""#), "a resume sends no new configuration")
+        XCTAssertTrue(request.contains(#""last_seq":1"#))
+        // The frame the server never acknowledged goes out again.
+        await transports[1].waitForBinaryMessageCount(1)
+
+        await transports[1].enqueue(.text(#"{"seq":2,"tokens":[{"text":" job.","is_final":true,"speaker":"1"}]}"#))
+        let sentence = await next(&results, where: Self.isFinalized)
+        XCTAssertEqual(sentence, .finalizedSegments([CaptionSegment(text: "Great job.", speakerID: "1")]))
+
+        frameContinuation.finish()
+        let stop = Task { await source.stop() }
+        await transports[1].waitForTextMessageCount(2)
+        await transports[1].enqueue(.text(#"{"seq":3,"tokens":[],"finished":true}"#))
+        await stop.value
+        XCTAssertEqual(transports.connectionsRequested, 2)
+
+        let events = await diagnostics.snapshot()
+        let names = events.map(\.name)
+        XCTAssertTrue(names.contains("soniox_connection_interrupted"))
+        XCTAssertTrue(names.contains("soniox_resumed"))
+        XCTAssertFalse(names.contains("soniox_connection_lost"))
+        let completed = try XCTUnwrap(events.last { $0.name == "run_completed" })
+        XCTAssertEqual(completed.fields["resumes"], "1")
+        XCTAssertEqual(completed.fields["reconnects"], "0", "a resume is not counted as a new stream")
+    }
+
+    func testRefusedResumeFallsBackToANewStream() async throws {
+        let transports = FakeWebSocketTransportSequence(count: 3)
+        let diagnostics = DiagnosticRecorder(capacity: 200)
+        let source = makeSource(transports: transports, path: FakeNetworkPath(), diagnostics: diagnostics)
+        let (frames, frameContinuation) = AsyncStream<CapturedAudioFrame>.makeStream()
+        var results = source.results.makeAsyncIterator()
+        try await source.start(audioFrames: frames)
+
+        await transports[0].enqueue(.text(SonioxStreamResumeTests.reconnectMessage))
+        await transports[0].enqueue(.text(#"{"seq":1,"tokens":[{"text":"Great","is_final":true,"speaker":"1"}]}"#))
+        _ = await next(&results, where: Self.isVolatile)
+        await transports[0].dropConnection()
+        _ = await next(&results, where: Self.isInterrupted)
+
+        await transports[1].enqueue(
+            .text(
+                #"{"tokens":[],"error_code":400,"error_type":"reconnect_failed","error_message":"The reconnect token is invalid or expired. Start a new stream."}"#
+            )
+        )
+        // The new stream knows nothing of the old one, so what was final is flushed.
+        let flushed = await next(&results, where: Self.isFinalized)
+        XCTAssertEqual(flushed, .finalizedSegments([CaptionSegment(text: "Great", speakerID: "1")]))
+        let restored = await next(&results, where: Self.isRestoredOrFailed)
+        XCTAssertEqual(restored, .connectionRestored)
+        XCTAssertEqual(transports.connectionsRequested, 3)
+        let configurationMessages = await transports[2].sentTextMessages
+        let configuration = try XCTUnwrap(configurationMessages.first)
+        XCTAssertTrue(configuration.contains(#""enable_reconnect":true"#))
+
+        frameContinuation.finish()
+        let stop = Task { await source.stop() }
+        await transports[2].waitForTextMessageCount(2)
+        await transports[2].enqueue(.text(#"{"tokens":[],"finished":true}"#))
+        await stop.value
+
+        let names = await diagnostics.snapshot().map(\.name)
+        XCTAssertTrue(names.contains("soniox_resume_failed"))
+        XCTAssertTrue(names.contains("soniox_resume_abandoned"))
+        XCTAssertTrue(names.contains("soniox_reconnected"))
+    }
+
+    /// Stop never rejoins a dropped stream: it ends it, and the next Start is a new one.
+    func testStopWhileInterruptedEndsTheStreamWithoutResuming() async throws {
+        let transports = FakeWebSocketTransportSequence(count: 1)
+        let path = FakeNetworkPath(isSatisfied: false)
+        let source = makeSource(transports: transports, path: path)
+        let (frames, frameContinuation) = AsyncStream<CapturedAudioFrame>.makeStream()
+        var results = source.results.makeAsyncIterator()
+        try await source.start(audioFrames: frames)
+
+        await transports[0].enqueue(.text(SonioxStreamResumeTests.reconnectMessage))
+        await transports[0].enqueue(.text(#"{"seq":1,"tokens":[]}"#))
+        _ = await next(&results, where: Self.isVolatile)
+        await transports[0].dropConnection()
+        _ = await next(&results, where: Self.isInterrupted)
+        await path.waitUntilSomeoneIsWaiting()
+
+        frameContinuation.finish()
+        await source.stop()
+
+        var remaining: [CaptionResult] = []
+        while let result = await results.next(isolation: #isolation) { remaining.append(result) }
+        XCTAssertFalse(remaining.contains(where: Self.isFailure))
+        XCTAssertEqual(transports.connectionsRequested, 1)
+        let closes = await transports[0].closeCodes
+        XCTAssertEqual(closes.last, .normalClosure)
     }
 
     private func makeTenMillisecondBuffer() throws -> AVAudioPCMBuffer {

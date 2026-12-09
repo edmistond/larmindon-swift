@@ -3,7 +3,13 @@ import Foundation
 
 /// How hard a live session tries to get back to Soniox after the connection drops.
 ///
-/// Soniox streams can't be resumed, so recovery means a new stream. Capture keeps running
+/// First it tries to rejoin the same stream (Soniox's stream reconnect), which keeps the
+/// transcript's context, speaker labels and the audio captured meanwhile. Soniox holds a
+/// dropped stream for one idle timeout, so after `resumeWindow` recovery means a new
+/// stream: what was still volatile, and the audio during the outage, are lost. This is
+/// only for a dropped connection. Stop ends the stream, and Start always opens a new one.
+///
+/// Capture keeps running
 /// throughout: on iOS a backgrounded app can't start recording again, and it is suspended
 /// as soon as it stops, so tearing capture down to "restart" would end captions for good
 /// the moment the phone left Wi-Fi in a pocket.
@@ -18,6 +24,20 @@ struct SonioxReconnectPolicy: Sendable {
     /// socket that has gone this long without a message is dead even if it hasn't said so,
     /// which is what an interface change can leave behind.
     var stallTimeout: Duration = .seconds(20)
+
+    /// Soniox's default idle timeout, which we don't override: how long a dropped stream
+    /// waits to be rejoined.
+    var resumeWindow: Duration = .seconds(20)
+    /// Soniox's guidance: give each attempt about a quarter of the idle timeout.
+    var resumeAttemptTimeout: Duration = .seconds(5)
+    var pingInterval: Duration = .seconds(15)
+    /// Each pong lets the replay log drop what it confirms. Soniox suggests a quarter of the
+    /// idle timeout; a little under that keeps a missed pong inside the window.
+    var resumablePingInterval: Duration = .seconds(4)
+    /// With pings this frequent, a socket silent for two of them is dead, and noticing early
+    /// leaves time in the resume window. A false alarm costs little: the stream is rejoined
+    /// with nothing lost.
+    var resumableStallTimeout: Duration = .seconds(8)
 
     /// The first attempt happens as soon as the path is usable. After that, exponential
     /// backoff capped at 30 s — well under Soniox's 100-requests-per-minute limit.
@@ -42,7 +62,9 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
     private var didEndDelivery = false
     private let diagnostics: DiagnosticRecorder
     private let configuration: SonioxRealtimeConfiguration
-    private let makeTransport: @Sendable () -> any WebSocketTransport
+    /// Given the URL to connect to: the endpoint for a new stream, Soniox's reconnect URL
+    /// to rejoin one.
+    private let makeTransport: @Sendable (URL) -> any WebSocketTransport
     private let makePathObserver: @MainActor () -> any NetworkPathObserving
     /// The client for the current connection. Nil while reconnecting: audio arriving then
     /// is dropped, since Soniox requires near-real-time cadence and a replayed backlog
@@ -60,6 +82,9 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
     private var pingTask: Task<Void, Never>?
     private var stallTask: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
+    /// Rejoining the current stream after a drop. Audio keeps going to the client, which
+    /// holds it for replay.
+    private var resumeTask: Task<Void, Never>?
     private var bytesSent = 0
     /// Measured from the captured frames rather than the bytes they encode to, so it stays
     /// true for any wire encoding.
@@ -84,6 +109,7 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
     private var disconnectedSince: ContinuousClock.Instant?
     private var disconnectedTotal: Duration = .zero
     private var reconnects = 0
+    private var resumes = 0
     private var didReceiveFinished = false
     /// Often enough to see a cellular uplink degrade within a session, rarely enough that a
     /// three-hour meeting is about a thousand events.
@@ -117,7 +143,7 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
     init(
         apiKey: String,
         diagnostics: DiagnosticRecorder = .shared,
-        makeTransport: @escaping @Sendable () -> any WebSocketTransport,
+        makeTransport: @escaping @Sendable (URL) -> any WebSocketTransport,
         makePathObserver: @escaping @MainActor () -> any NetworkPathObserving = { NetworkPathMonitor() },
         gracefulShutdownTimeout: Duration = .seconds(5),
         audioEncoding: SonioxAudioEncoding = SonioxAudioEncoding.defaultValue,
@@ -142,7 +168,8 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
             // Off on purpose: Soniox documents that endpoint detection lowers recognition and
             // diarization accuracy. The cost is final tokens landing 5–6 s behind speech;
             // unfinalized text is on screen in about 1 s, which is what the reader follows (#25).
-            endpointDetectionEnabled: false
+            endpointDetectionEnabled: false,
+            reconnectEnabled: true
         )
         self.makeTransport = makeTransport
         self.makePathObserver = makePathObserver
@@ -162,13 +189,11 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
         opusBitRate: SonioxOpusBitRate = SonioxOpusBitRate.defaultValue,
         flacSampleRate: SonioxFLACSampleRate = SonioxFLACSampleRate.defaultValue
     ) {
-        let makeTransport: @Sendable () -> any WebSocketTransport
+        let makeTransport: @Sendable (URL) -> any WebSocketTransport
         if let transport {
-            makeTransport = { transport }
+            makeTransport = { _ in transport }
         } else {
-            makeTransport = {
-                URLSessionWebSocketTransport(endpoint: SonioxRealtimeClient.endpoint)
-            }
+            makeTransport = { URLSessionWebSocketTransport(endpoint: $0) }
         }
         self.init(
             apiKey: apiKey,
@@ -211,7 +236,7 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
     }
 
     private func makeClient() -> SonioxRealtimeClient {
-        SonioxRealtimeClient(configuration: configuration, transport: makeTransport())
+        SonioxRealtimeClient(configuration: configuration, transport: makeTransport(SonioxRealtimeClient.endpoint))
     }
 
     /// Restarts the encoder and sends whatever must precede audio on a new connection —
@@ -252,6 +277,7 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
             "requested_encoding": requestedEncoding.rawValue,
             "speaker_diarization": "true",
             "endpoint_detection": "false",
+            "stream_resume": "true",
             "logging_mode": "operational",
             "send_window_ms": String(Self.sendWindowInterval.wholeMicroseconds / 1_000),
             "stale_threshold_ms": String(SonioxFreshness.staleThreshold.wholeMicroseconds / 1_000),
@@ -282,8 +308,12 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
         let id = connectionID
         messagesOnConnection = 0
         eventTask = Task { await consumeEvents(events, connectionID: id) }
+        startConnectionWatch(client: client, connectionID: id)
+    }
+
+    private func startConnectionWatch(client: SonioxRealtimeClient, connectionID id: Int) {
         pingTask = Task { await sendPings(client: client) }
-        stallTask = Task { await watchForStall(connectionID: id) }
+        stallTask = Task { await watchForStall(client: client, connectionID: id) }
     }
 
     private func consumeEvents(
@@ -298,79 +328,13 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
                 messagesOnConnection += 1
                 switch event {
                 case .transcript(let update):
-                    let freshnessFields = await observeFreshness(of: update)
-                    let finalizedSegments =
-                        sentenceAccumulator.consume(
-                            finalizedTokens:
-                                update.newlyFinalizedTokens
-                        )
-                    if !finalizedSegments.isEmpty {
-                        publish(
-                            .finalizedSegments(finalizedSegments)
-                        )
-                    }
-                    publish(
-                        .volatileSegments(
-                            sentenceAccumulator.preview(
-                                nonFinalTokens:
-                                    update.nonFinalTokens
-                            )
-                        )
-                    )
-                    await record(
-                        category: "transcript",
-                        name: "soniox_update",
-                        fields: freshnessFields.merging([
-                            "sent_audio_ms":
-                                String(update.metrics.sentAudioMilliseconds),
-                            "final_tokens":
-                                String(update.newlyFinalizedTokens.count),
-                            "volatile_tokens":
-                                String(update.nonFinalTokens.count),
-                            "final_audio_ms":
-                                String(
-                                    update.metrics
-                                        .finalizedAudioMilliseconds
-                                ),
-                            "processing_lag_ms":
-                                String(
-                                    update.metrics
-                                        .processingLagMilliseconds
-                                ),
-                            "speaker_ids":
-                                Set(
-                                    update.newlyFinalizedTokens
-                                        .compactMap(\.speaker)
-                                )
-                                .sorted()
-                                .joined(separator: ","),
-                        ]) { _, new in new }
-                    )
+                    await handleTranscript(update)
+                case .heartbeat:
+                    break
+                case .interrupted(let error):
+                    await streamInterrupted(error, connectionID: id)
                 case .finished(let completion):
-                    didReceiveFinished = true
-                    let trailingSegments =
-                        sentenceAccumulator.finish()
-                    if !trailingSegments.isEmpty {
-                        publish(
-                            .finalizedSegments(trailingSegments)
-                        )
-                    }
-                    await record(
-                        category: "provider",
-                        name: "soniox_finished",
-                        fields: [
-                            "final_audio_ms":
-                                String(
-                                    completion.metrics
-                                        .finalizedAudioMilliseconds
-                                ),
-                            "bytes_sent": String(bytesSent),
-                            "stop_to_finished_ms":
-                                stopStartedAt.map {
-                                    String($0.duration(to: .now).milliseconds)
-                                } ?? "",
-                        ]
-                    )
+                    await handleFinished(completion)
                 }
             }
             // Outside a stop, a stream that ends at all is a connection that ended.
@@ -391,6 +355,84 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
             }
             await connectionLost(error, connectionID: id)
         }
+    }
+
+    private func handleTranscript(_ update: SonioxTranscriptUpdate) async {
+        let freshnessFields = await observeFreshness(of: update)
+        let finalizedSegments =
+            sentenceAccumulator.consume(
+                finalizedTokens:
+                    update.newlyFinalizedTokens
+            )
+        if !finalizedSegments.isEmpty {
+            publish(
+                .finalizedSegments(finalizedSegments)
+            )
+        }
+        publish(
+            .volatileSegments(
+                sentenceAccumulator.preview(
+                    nonFinalTokens:
+                        update.nonFinalTokens
+                )
+            )
+        )
+        await record(
+            category: "transcript",
+            name: "soniox_update",
+            fields: freshnessFields.merging([
+                "sent_audio_ms":
+                    String(update.metrics.sentAudioMilliseconds),
+                "final_tokens":
+                    String(update.newlyFinalizedTokens.count),
+                "volatile_tokens":
+                    String(update.nonFinalTokens.count),
+                "final_audio_ms":
+                    String(
+                        update.metrics
+                            .finalizedAudioMilliseconds
+                    ),
+                "processing_lag_ms":
+                    String(
+                        update.metrics
+                            .processingLagMilliseconds
+                    ),
+                "speaker_ids":
+                    Set(
+                        update.newlyFinalizedTokens
+                            .compactMap(\.speaker)
+                    )
+                    .sorted()
+                    .joined(separator: ","),
+            ]) { _, new in new }
+        )
+    }
+
+    private func handleFinished(_ completion: SonioxStreamCompletion) async {
+        didReceiveFinished = true
+        let trailingSegments =
+            sentenceAccumulator.finish()
+        if !trailingSegments.isEmpty {
+            publish(
+                .finalizedSegments(trailingSegments)
+            )
+        }
+        await record(
+            category: "provider",
+            name: "soniox_finished",
+            fields: [
+                "final_audio_ms":
+                    String(
+                        completion.metrics
+                            .finalizedAudioMilliseconds
+                    ),
+                "bytes_sent": String(bytesSent),
+                "stop_to_finished_ms":
+                    stopStartedAt.map {
+                        String($0.duration(to: .now).milliseconds)
+                    } ?? "",
+            ]
+        )
     }
 
     /// Runs for the life of the source, across reconnects. The client's event stream is
@@ -556,7 +598,10 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
         let clock = ContinuousClock()
         while !Task.isCancelled {
             do {
-                try await delay.sleep(.seconds(15))
+                let interval =
+                    await client.isResumable
+                    ? reconnectPolicy.resumablePingInterval : reconnectPolicy.pingInterval
+                try await delay.sleep(interval)
                 guard !Task.isCancelled else { return }
                 let started = clock.now
                 try await client.sendPing()
@@ -585,23 +630,25 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
     /// Catches the half-dead socket: after an interface change the old connection can go
     /// silent without URLSession reporting anything, leaving captions frozen while the
     /// session still claims to be listening.
-    private func watchForStall(connectionID id: Int) async {
+    private func watchForStall(client: SonioxRealtimeClient, connectionID id: Int) async {
         var lastSeen = messagesOnConnection
         while !Task.isCancelled {
+            let timeout =
+                await client.isResumable
+                ? reconnectPolicy.resumableStallTimeout : reconnectPolicy.stallTimeout
             do {
-                try await delay.sleep(reconnectPolicy.stallTimeout)
+                try await delay.sleep(timeout)
             } catch {
                 return
             }
             guard !Task.isCancelled, !isStopping, id == connectionID else { return }
             if messagesOnConnection == lastSeen {
-                let seconds = reconnectPolicy.stallTimeout.components.seconds
-                await connectionLost(
-                    SonioxRealtimeClientError.transport(
-                        "Soniox sent nothing for \(seconds) seconds."
-                    ),
-                    connectionID: id
+                let error = SonioxRealtimeClientError.transport(
+                    "Soniox sent nothing for \(timeout.components.seconds) seconds."
                 )
+                // A resumable stream reports the interruption through its event stream.
+                if await client.interrupt(because: error) { return }
+                await connectionLost(error, connectionID: id)
                 return
             }
             lastSeen = messagesOnConnection
@@ -626,6 +673,7 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
             pingTask?.cancel()
             stallTask?.cancel()
             reconnectTask?.cancel()
+            resumeTask?.cancel()
             let client = client
             Task { await client?.cancel() }
             return
@@ -663,7 +711,7 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
     private func connectionLost(_ error: any Error, connectionID id: Int) async {
         // Checked and claimed before the first suspension: the event stream, the stall
         // watchdog, and a stream that ends can all report the same loss.
-        guard !isStopping, !didEndDelivery, id == connectionID, reconnectTask == nil else {
+        guard !isStopping, !didEndDelivery, id == connectionID, reconnectTask == nil, resumeTask == nil else {
             return
         }
         guard Self.isRecoverable(error) else {
@@ -681,7 +729,8 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
         stallTask?.cancel()
         stallTask = nil
         audioDroppedWhileDisconnected = .zero
-        disconnectedSince = .now
+        // After a failed resume, the outage began at the drop, not now.
+        disconnectedSince = disconnectedSince ?? .now
         reconnectTask = Task { await reconnect() }
 
         // A new stream starts with no context, so words already final on this one would
@@ -817,6 +866,158 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
         )
     }
 
+    // MARK: - Resume
+
+    /// The connection dropped but the stream can be rejoined. Unlike `connectionLost`, the
+    /// preview stays: the stream picks up where it left off, words still volatile included.
+    private func streamInterrupted(_ error: SonioxRealtimeClientError, connectionID id: Int) async {
+        guard !isStopping, !didEndDelivery, id == connectionID, reconnectTask == nil, resumeTask == nil,
+            let client
+        else { return }
+        pingTask?.cancel()
+        pingTask = nil
+        stallTask?.cancel()
+        stallTask = nil
+        disconnectedSince = .now
+        resumeTask = Task { await resumeStream(client: client, connectionID: id) }
+        publish(.connectionInterrupted(Self.connectionLostMessage))
+        await record(
+            category: "provider",
+            name: "soniox_connection_interrupted",
+            fields: [
+                "message": error.localizedDescription,
+                "bytes_sent": String(bytesSent),
+            ]
+        )
+        if let transition = freshness.endStale(at: .now) {
+            await recordStale(transition, reason: "connection_lost")
+        }
+    }
+
+    /// Tries to rejoin the stream until Soniox would have given up on it, then falls back to
+    /// a new stream.
+    private func resumeStream(client: SonioxRealtimeClient, connectionID id: Int) async {
+        let path = makePathObserver()
+        defer { path.cancel() }
+        let deadline = ContinuousClock.now + reconnectPolicy.resumeWindow
+        var attempt = 0
+        var reason = "window_elapsed"
+
+        while !Task.isCancelled, !isStopping {
+            let remaining = ContinuousClock.now.duration(to: deadline)
+            guard remaining > .zero, await waitForSatisfiedPath(path, upTo: remaining) else { break }
+            guard let url = await client.reconnectURL else {
+                reason = "no_reconnect_url"
+                break
+            }
+            attempt += 1
+            await record(
+                category: "provider",
+                name: "soniox_resume_attempt",
+                fields: ["attempt": String(attempt)]
+            )
+            let transport = makeTransport(url)
+            let timeout = Task { [delay, reconnectPolicy] in
+                try? await delay.sleep(reconnectPolicy.resumeAttemptTimeout)
+                guard !Task.isCancelled else { return }
+                // Fails the attempt's pending connect or receive. Not 1000: that would
+                // end the stream we are trying to rejoin.
+                await transport.close(code: .goingAway)
+            }
+            do {
+                // A stop mid-attempt shouldn't wait out the attempt's timeout.
+                let replayed = try await withTaskCancellationHandler {
+                    try await client.resume(using: transport)
+                } onCancel: {
+                    Task { await transport.close(code: .goingAway) }
+                }
+                timeout.cancel()
+                guard !Task.isCancelled, !isStopping, id == connectionID else { return }
+                await streamResumed(client: client, connectionID: id, attempt: attempt, replayed: replayed)
+                return
+            } catch {
+                timeout.cancel()
+                guard !Task.isCancelled, !isStopping else { return }
+                await record(
+                    category: "provider",
+                    name: "soniox_resume_failed",
+                    fields: [
+                        "attempt": String(attempt),
+                        "message": error.localizedDescription,
+                    ]
+                )
+                guard Self.mayResumeAgain(after: error) else {
+                    reason = "refused"
+                    break
+                }
+            }
+        }
+        guard !Task.isCancelled, !isStopping else { return }
+
+        await record(
+            category: "provider",
+            name: "soniox_resume_abandoned",
+            fields: ["attempts": String(attempt), "reason": reason]
+        )
+        resumeTask = nil
+        await connectionLost(
+            SonioxRealtimeClientError.transport("The Soniox stream could not be rejoined."),
+            connectionID: id
+        )
+    }
+
+    /// Whether a failed attempt to rejoin the stream is worth repeating: the network failing
+    /// again is, Soniox telling us to start a new stream is not.
+    nonisolated static func mayResumeAgain(after error: any Error) -> Bool {
+        switch error as? SonioxRealtimeClientError {
+        case .transport, .cancelled:
+            return true
+        case .provider(let providerError):
+            return providerError.allowsAnotherReconnect
+        default:
+            return false
+        }
+    }
+
+    /// False if the deadline passes first.
+    private func waitForSatisfiedPath(_ path: any NetworkPathObserving, upTo limit: Duration) async -> Bool {
+        await withTaskGroup(of: Bool.self) { [delay] group in
+            group.addTask {
+                (try? await path.waitForSatisfiedPath()) != nil
+            }
+            group.addTask {
+                try? await delay.sleep(limit)
+                return false
+            }
+            defer { group.cancelAll() }
+            return await group.next() ?? false
+        }
+    }
+
+    private func streamResumed(
+        client: SonioxRealtimeClient,
+        connectionID id: Int,
+        attempt: Int,
+        replayed: Int
+    ) async {
+        resumeTask = nil
+        resumes += 1
+        let outage = disconnectedSince.map { $0.duration(to: .now) } ?? .zero
+        disconnectedTotal += outage
+        disconnectedSince = nil
+        startConnectionWatch(client: client, connectionID: id)
+        publish(.connectionRestored)
+        await record(
+            category: "provider",
+            name: "soniox_resumed",
+            fields: [
+                "attempt": String(attempt),
+                "outage_ms": String(outage.milliseconds),
+                "replayed_messages": String(replayed),
+            ]
+        )
+    }
+
     private func giveUpReconnecting() async {
         guard let reconnectTask, !isStopping else { return }
         reconnectTask.cancel()
@@ -857,8 +1058,10 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
         pingTask = nil
         stallTask?.cancel()
         stallTask = nil
-        // Mid-reconnect there is no stream worth finishing; abandon the attempt.
+        // Mid-reconnect there is no stream worth finishing; abandon the attempt. Stopping
+        // never rejoins a dropped stream: the client is cancelled below, which ends it.
         reconnectTask?.cancel()
+        resumeTask?.cancel()
 
         let watchdog = startShutdownWatchdog()
         defer { watchdog.cancel() }
@@ -872,6 +1075,10 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
             await reconnectTask.value
         }
         reconnectTask = nil
+        if let resumeTask {
+            await resumeTask.value
+        }
+        resumeTask = nil
 
         if let client {
             let state = await client.state
@@ -931,6 +1138,7 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
             "source_format": sourceFormat ?? "unknown",
             "connections": String(connectionsOpened),
             "reconnects": String(reconnects),
+            "resumes": String(resumes),
             "disconnected_ms": String(disconnectedTotal.milliseconds),
             "bytes_total": String(bytesSent),
             "finish_outcome": outcome,
