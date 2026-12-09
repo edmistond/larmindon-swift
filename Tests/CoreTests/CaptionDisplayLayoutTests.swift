@@ -229,6 +229,34 @@ final class CaptionDisplayLayoutTests: XCTestCase {
         XCTAssertLessThan(fixture.probe.rowBodies, 300, "the finalized list stopped being lazy")
     }
 
+    func testPinnedSpeakerShowsOnlyOnceTheTurnLabelScrollsOff() async throws {
+        let fixture = Fixture()
+        fixture.finalized = [TranscriptChunk(text: "Short opening line.", speakerID: "3")]
+        let window = try host(fixture)
+        defer { window.isHidden = true }
+        await settle()
+        XCTAssertNil(fixture.probe.stickySpeakerID, "the turn's own label is in view")
+
+        fixture.finalized += (0..<120).map {
+            TranscriptChunk(text: "Line \($0) from the same long turn.", speakerID: "3")
+        }
+        await settle()
+        let scroll = try XCTUnwrap(findScrollView(in: window))
+        assertAtBottom(scroll)
+        XCTAssertEqual(fixture.probe.stickySpeakerID, "3")
+    }
+
+    func testNoSpeakersMeansNoPinnedLabel() async throws {
+        let fixture = Fixture()
+        fixture.finalized = (0..<120).map { TranscriptChunk(text: "On-device line \($0).") }
+        let window = try host(fixture)
+        defer { window.isHidden = true }
+        await settle()
+        let scroll = try XCTUnwrap(findScrollView(in: window))
+        assertAtBottom(scroll)
+        XCTAssertNil(fixture.probe.stickySpeakerID)
+    }
+
     private func host(_ fixture: Fixture) throws -> UIWindow {
         try hostContent(FixtureView(fixture: fixture))
     }

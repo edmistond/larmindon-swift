@@ -219,6 +219,7 @@ public struct LarmindonRootView: View {
             fontSize: captionFontSize,
             textColor: activeTheme.palette.text,
             speakerColors: activeTheme.palette.speakerAccents,
+            backgroundColor: rootBackground,
             accent: accent,
             openSettings: presentSettings
         )
@@ -533,6 +534,7 @@ private struct CaptionArea: View {
     let fontSize: Double
     let textColor: Color?
     let speakerColors: [Color]?
+    let backgroundColor: Color
     let accent: Color
     let openSettings: () -> Void
 
@@ -557,7 +559,8 @@ private struct CaptionArea: View {
                 volatileCaptions: session.store.volatileCaptions,
                 fontSize: fontSize,
                 textColor: textColor,
-                speakerColors: speakerColors
+                speakerColors: speakerColors,
+                backgroundColor: backgroundColor
             )
             .overlay(alignment: .bottom) {
                 ClearUndoToast(session: session, accent: accent)

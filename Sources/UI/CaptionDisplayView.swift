@@ -12,9 +12,13 @@ public struct CaptionDisplayView: View {
     public let fontSize: Double
     public let textColor: Color?
     public let speakerColors: [Color]?
+    /// Backs the pinned speaker header so text scrolling beneath it doesn't show through.
+    /// Nil uses the system background.
+    public let backgroundColor: Color?
 
     @State private var scrollState: CaptionScrollState
     @State private var scrollPosition = ScrollPosition(edge: .top)
+    @State private var stickySpeaker = StickySpeakerTracker()
 
     // Volatile text stays nearly as bright as finalized text. It is the newest and most
     // urgent content on screen, so dimming it the way `.secondary` does made it the least
@@ -33,7 +37,8 @@ public struct CaptionDisplayView: View {
         volatileCaptions: [VolatileCaption],
         fontSize: Double,
         textColor: Color? = nil,
-        speakerColors: [Color]? = nil
+        speakerColors: [Color]? = nil,
+        backgroundColor: Color? = nil
     ) {
         self.finalizedChunks = finalizedChunks
         self.volatileCaptions = volatileCaptions
@@ -41,6 +46,7 @@ public struct CaptionDisplayView: View {
         self._scrollState = State(initialValue: CaptionScrollState(fontSize: fontSize))
         self.textColor = textColor
         self.speakerColors = speakerColors
+        self.backgroundColor = backgroundColor
     }
 
     /// Convenience for previews and callers that already hold combined lines.
@@ -78,6 +84,7 @@ public struct CaptionDisplayView: View {
 
                 ForEach(Array(volatileCaptions.enumerated()), id: \.element.id) { index, caption in
                     CaptionRow(
+                        rowID: caption.id,
                         text: caption.text,
                         speakerID: caption.speakerID,
                         isVolatile: true,
@@ -90,12 +97,16 @@ public struct CaptionDisplayView: View {
             .padding(.vertical, layoutMetrics.verticalPadding)
             .padding(.horizontal, 8)
             .frame(maxWidth: .infinity, alignment: .topLeading)
+            .environment(\.stickySpeakerTracker, stickySpeaker)
         }
         // Let the transcript keep its natural height. A viewport-sized wrapper around
         // short content gives a bottom-aligned sentinel room to pull that content down.
         .defaultScrollAnchor(.top, for: .alignment)
         .scrollPosition($scrollPosition)
         .scrollEdgeEffectStyle(.soft, for: .top)
+        .overlay(alignment: .top) {
+            StickySpeakerHeader(tracker: stickySpeaker, style: rowStyle, background: backgroundColor)
+        }
         .overlay {
             if isEmpty {
                 Text("Ready for captions")
@@ -220,6 +231,7 @@ struct FinalizedCaptionRows: View, Equatable {
         let _ = probe?.finalizedListBodies += 1
         ForEach(Array(chunks.enumerated()), id: \.element.id) { index, chunk in
             CaptionRow(
+                rowID: CaptionLine.finalized(chunk).id,
                 text: chunk.text,
                 speakerID: chunk.speakerID,
                 isVolatile: false,
@@ -243,19 +255,17 @@ struct FinalizedCaptionRows: View, Equatable {
     }
 }
 
-/// One caption line, finalized or volatile.
+/// One caption line, finalized or volatile. The first line of a speaker's turn carries
+/// that speaker's label.
 struct CaptionRow: View {
+    let rowID: String
     let text: String
     let speakerID: String?
     let isVolatile: Bool
     let position: CaptionBlockPosition
     let style: CaptionRowStyle
 
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.captionRenderProbe) private var probe
-
-    private static let speakerBarWidth: CGFloat = 3
-    private static let speakerBarInset: CGFloat = 6
 
     // Spacing is expressed as a multiple of the caption font size, which the user can set
     // anywhere from 20 to 72. Three tiers: tightest inside a wrapped utterance, wider
@@ -266,51 +276,27 @@ struct CaptionRow: View {
 
     var body: some View {
         let _ = probe?.rowBodies += 1
-        Text(AttributedString(text))
-            .foregroundStyle(
-                (style.textColor ?? Color.primary)
-                    .opacity(isVolatile ? CaptionDisplayView.volatileTextOpacity : 1)
-            )
-            .font(.system(size: style.fontSize, weight: .regular, design: .default))
-            .lineSpacing(layoutMetrics.lineSpacing)
-            .textSelection(.enabled)
-            .padding(.horizontal, 16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            // Inside the bar: consecutive utterances from one speaker keep their breathing
-            // room while the bar runs unbroken through the gap, so a speaker's turn reads
-            // as one block.
-            .padding(.bottom, position.isBlockEnd ? 0 : layoutMetrics.utteranceSpacing)
-            .overlay(alignment: .leading) {
-                if let speakerID {
-                    speakerBar(for: speakerID)
-                }
+        VStack(alignment: .leading, spacing: labelSpacing) {
+            if position.isBlockStart, let speakerID {
+                SpeakerLabel(speakerID: speakerID, captionFontSize: style.fontSize, palette: style.speakerColors)
             }
-            // Outside the bar, so the bar actually breaks here.
-            .padding(.bottom, position.isBlockEnd ? layoutMetrics.speakerBlockSpacing : 0)
+            Text(AttributedString(text))
+                .foregroundStyle(
+                    (style.textColor ?? Color.primary)
+                        .opacity(isVolatile ? CaptionDisplayView.volatileTextOpacity : 1)
+                )
+                .font(.system(size: style.fontSize, weight: .regular, design: .default))
+                .lineSpacing(layoutMetrics.lineSpacing)
+                .textSelection(.enabled)
+        }
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.bottom, position.isBlockEnd ? layoutMetrics.speakerBlockSpacing : layoutMetrics.utteranceSpacing)
+        .modifier(StickySpeakerRowReporter(rowID: rowID, speakerID: speakerID, isBlockStart: position.isBlockStart))
     }
 
-    private func speakerBar(for speakerID: String) -> some View {
-        // Square through the middle of a block so adjacent segments meet flush and read as
-        // one unbroken rule; only the block's outer ends are rounded. A capsule on every
-        // line would pinch at each junction and undo the merge.
-        UnevenRoundedRectangle(
-            topLeadingRadius: position.isBlockStart ? Self.speakerBarWidth / 2 : 0,
-            bottomLeadingRadius: position.isBlockEnd ? Self.speakerBarWidth / 2 : 0,
-            bottomTrailingRadius: position.isBlockEnd ? Self.speakerBarWidth / 2 : 0,
-            topTrailingRadius: position.isBlockStart ? Self.speakerBarWidth / 2 : 0
-        )
-        .fill(
-            SpeakerColor.color(
-                for: speakerID,
-                scheme: colorScheme,
-                customPalette: style.speakerColors
-            )
-        )
-        .frame(width: Self.speakerBarWidth)
-        // Keeps the bar clear of the iPhone's display curvature, which was clipping it.
-        .padding(.leading, Self.speakerBarInset)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+    private var labelSpacing: CGFloat {
+        SpeakerLabel.fontSize(forCaptionSize: style.fontSize) * 0.25
     }
 }
 
@@ -320,40 +306,12 @@ struct CaptionRow: View {
 final class CaptionRenderProbe {
     var finalizedListBodies = 0
     var rowBodies = 0
+    /// The speaker the pinned header last showed, nil when hidden.
+    var stickySpeakerID: String?
 }
 
 extension EnvironmentValues {
     @Entry var captionRenderProbe: CaptionRenderProbe?
-}
-
-private enum SpeakerColor {
-    static func color(
-        for speakerID: String,
-        scheme: ColorScheme,
-        customPalette: [Color]? = nil
-    ) -> Color {
-        // Callers without a theme (previews, the convenience initializer) fall back to the
-        // built-in theme for the current scheme, so every palette lives in `AppTheme`.
-        let defaultPalette = (scheme == .dark ? AppTheme.dark : AppTheme.light)
-            .palette.speakerAccents
-        let palette = customPalette.flatMap { $0.isEmpty ? nil : $0 } ?? defaultPalette
-
-        return palette[paletteIndex(for: speakerID, count: palette.count)]
-    }
-
-    private static func paletteIndex(
-        for speakerID: String,
-        count: Int
-    ) -> Int {
-        if let numericID = Int(speakerID), numericID > 0 {
-            return (numericID - 1) % count
-        }
-
-        let stableHash = speakerID.unicodeScalars.reduce(0) {
-            (($0 * 31) + Int($1.value)) % count
-        }
-        return stableHash
-    }
 }
 
 #Preview("Captions") {
@@ -365,7 +323,7 @@ private enum SpeakerColor {
                     speakerID: "1"
                 )
             ),
-            // Same speaker as the line above: the bar should run unbroken across both.
+            // Same speaker as the line above: one label covers both.
             .finalized(
                 TranscriptChunk(
                     text: "Today we're covering the quarterly results and the roadmap.",
