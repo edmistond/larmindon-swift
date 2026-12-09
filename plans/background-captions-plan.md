@@ -2,7 +2,7 @@
 
 Plan from a feasibility review on 2026-08-15, covering two iOS features (background
 capture, Picture-in-Picture) and the automated test gating around them. Rationale is
-recorded alongside each item, same as `worklist.md` — most of these decisions come from
+recorded alongside each item — most of these decisions come from
 what the current code already does, which isn't obvious from the file names.
 
 ## Framing
@@ -209,7 +209,7 @@ and it only bites when the audio stack actually restarts.
 
 - **Jetsam.** A long backgrounded session holding full scrollback is a plausible
   memory kill, and the transcript would be lost. Full scrollback is load-bearing
-  (`worklist.md` framing constraints), so the answer is never to cap it — but
+  (a deliberate feature), so the answer is never to cap it — but
   transcript persistence becomes more pressing once sessions can run for an hour
   behind other apps. Separate work item.
 - **Battery and thermals.** On-device SpeechAnalyzer running unattended for long
