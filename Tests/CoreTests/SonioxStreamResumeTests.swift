@@ -146,6 +146,9 @@ final class SonioxStreamResumeTests: XCTestCase {
         let resume = Task { try await client.resume(using: second) }
         await gate.waitUntilEntered()
         let finish = Task { try await client.finish() }
+        // Hold the replay until Stop has registered, or the replay may finish first and
+        // the signal go out directly (also correct, but not what this test is about).
+        while await client.state != .finishing { await Task.yield() }
         await gate.release()
         await second.waitForTextMessageCount(2)
 
