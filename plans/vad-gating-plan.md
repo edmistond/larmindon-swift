@@ -95,7 +95,22 @@ These are field observations, not measurements:
    - **Stall watchdog:** `watchForStall` assumes Soniox answers about once a second
      while it's receiving audio. Only count a stall when audio was actually sent during
      the window, and make a failed 15 s ping count as connection loss.
+     *Update (stream resume, #12):* on a resumable stream the app now sends Soniox's JSON
+     ping every 4 s, and each pong reaches the source as a `.heartbeat` event. The stall
+     timeout there is 8 s. So the watchdog stays fed during gated silence without
+     depending on audio. Check that this still holds before adding a separate rule.
    - **Accounting:** track gated time separately from dropped-while-disconnected time.
      Keep the encoder continuous across gaps, so no `startStream()` per onset.
+   - **Stream resume interplay:** keepalives count as client messages, so they go into
+     `SonioxOutboundLog` and are resent on a resume like audio. That should work as is.
+     Gated silence also keeps the log small.
+   - **What to reuse from resume:** the pre-roll needs the same ordering fix as the resume
+     replay in `SonioxRealtimeClient.resume(using:)`. While the backlog drains, new frames
+     join the queue behind it (`isReplaying`, with the queue re-read on every pass), and
+     live sending starts only once it's empty. The log's drop-oldest cap carries over too,
+     switched from bytes to duration. The log itself isn't a ring buffer: it holds
+     *encoded* wire messages, numbered and trimmed by pongs. The pre-roll has to hold raw
+     frames ahead of the encoder, because Opus can't skip packets without breaking the
+     Ogg page sequence.
 6. **Always tell the tester which setting to enable.** The first week of shadow runs
    produced no data because the experiment toggle, off by default, was never turned on.
