@@ -66,6 +66,10 @@ public struct CaptionDisplayView: View {
         )
     }
 
+    #if os(macOS)
+    static let macOSMaximumTextWidth: CGFloat = 880
+    #endif
+
     private var isEmpty: Bool {
         finalizedChunks.isEmpty && volatileCaptions.isEmpty
     }
@@ -96,6 +100,11 @@ public struct CaptionDisplayView: View {
             }
             .padding(.vertical, layoutMetrics.verticalPadding)
             .padding(.horizontal, 8)
+            #if os(macOS)
+            // A wide window would otherwise run lines far past a comfortable reading
+            // length. Left-aligned, so text starts where it always has.
+            .frame(maxWidth: Self.macOSMaximumTextWidth, alignment: .topLeading)
+            #endif
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .environment(\.stickySpeakerTracker, stickySpeaker)
         }

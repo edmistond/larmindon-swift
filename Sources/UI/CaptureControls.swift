@@ -296,6 +296,11 @@ struct CornerClearButton: View {
 #if os(macOS)
 /// Start/Stop for the macOS window toolbar, with the status as a ring around the glyph.
 struct ToolbarStartStopButton: View {
+    /// Muted, unlike iOS's full red: on a Mac, Stop is aimed at with a pointer rather than
+    /// hit blind, and full red made it the loudest thing in the window for a state the
+    /// status ring already shows. Still red enough to read as Stop at a glance.
+    static let stopColor = Color.red.mix(with: .gray, by: 0.45)
+
     let session: CaptionSession
     let accent: Color
     let isEnabled: Bool
@@ -315,7 +320,7 @@ struct ToolbarStartStopButton: View {
                 }
                 Image(systemName: isRunning ? "stop.fill" : "play.fill")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(isRunning ? Color.red : accent)
+                    .foregroundStyle(isRunning ? Self.stopColor : accent)
                 if appearance.showsBadge {
                     Image(systemName: "exclamationmark.circle.fill")
                         .font(.system(size: 10, weight: .bold))
