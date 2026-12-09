@@ -1,9 +1,24 @@
 import AVFAudio
 import Foundation
 
+/// Every segment it hands out, live or final, passes through `filter` when there is one.
+/// The text it keeps stays unfiltered, so a later revision is judged from what Soniox
+/// actually said and a mask disappears when a word turns out to be innocent.
 struct SonioxSentenceAccumulator {
     private var pendingText = ""
     private var pendingSpeakerID: String?
+    private let filter: ProfanityFilter?
+
+    init(filter: ProfanityFilter? = nil) {
+        self.filter = filter
+    }
+
+    /// Trimmed and filtered: what a segment looks like on screen. Nil if nothing is left.
+    private func published(_ text: String, speakerID: String?) -> CaptionSegment? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return CaptionSegment(text: filter?.filter(trimmed) ?? trimmed, speakerID: speakerID)
+    }
 
     mutating func consume(
         finalizedTokens: [SonioxToken]
@@ -59,10 +74,7 @@ struct SonioxSentenceAccumulator {
                 segments.append(segment)
             }
         }
-        return segments.compactMap { segment in
-            let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            return text.isEmpty ? nil : CaptionSegment(text: text, speakerID: segment.speakerID)
-        }
+        return segments.compactMap { published($0.text, speakerID: $0.speakerID) }
     }
 
     mutating func finish() -> [CaptionSegment] {
@@ -74,16 +86,8 @@ struct SonioxSentenceAccumulator {
     private mutating func appendPending(
         to segments: inout [CaptionSegment]
     ) {
-        let cleaned = pendingText.trimmingCharacters(
-            in: .whitespacesAndNewlines
-        )
-        if !cleaned.isEmpty {
-            segments.append(
-                CaptionSegment(
-                    text: cleaned,
-                    speakerID: pendingSpeakerID
-                )
-            )
+        if let segment = published(pendingText, speakerID: pendingSpeakerID) {
+            segments.append(segment)
         }
         pendingText = ""
         pendingSpeakerID = nil

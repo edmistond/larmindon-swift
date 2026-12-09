@@ -15,6 +15,7 @@ public struct SessionSettings: Equatable, Sendable {
     public var soniox: SonioxSettings
     public var recording: RecordingSettings
     public var processing: ProcessingSettings
+    public var captions: CaptionSettings
 
     public init(
         provider: TranscriptionMode = TranscriptionPreference.defaultMode,
@@ -22,7 +23,8 @@ public struct SessionSettings: Equatable, Sendable {
         appleSpeech: AppleSpeechSettings = AppleSpeechSettings(),
         soniox: SonioxSettings = SonioxSettings(),
         recording: RecordingSettings = RecordingSettings(),
-        processing: ProcessingSettings = ProcessingSettings()
+        processing: ProcessingSettings = ProcessingSettings(),
+        captions: CaptionSettings = CaptionSettings()
     ) {
         self.provider = provider
         self.capture = capture
@@ -30,6 +32,7 @@ public struct SessionSettings: Equatable, Sendable {
         self.soniox = soniox
         self.recording = recording
         self.processing = processing
+        self.captions = captions
     }
 
     /// Reads the stored preferences. A missing or unreadable value resolves to the same
@@ -47,9 +50,7 @@ public struct SessionSettings: Equatable, Sendable {
             ),
             appleSpeech: AppleSpeechSettings(
                 vadSensitivity: stored.enumValue(VADSensitivity.self, VADSensitivity.storageKey)
-                    ?? VADSensitivity.defaultValue,
-                profanityFilterEnabled: stored.bool(ProfanityFilterPreference.storageKey)
-                    ?? ProfanityFilterPreference.defaultValue
+                    ?? VADSensitivity.defaultValue
             ),
             soniox: SonioxSettings(
                 audioEncoding: stored.enumValue(SonioxAudioEncoding.self, SonioxAudioEncoding.storageKey)
@@ -71,6 +72,10 @@ public struct SessionSettings: Equatable, Sendable {
                     ?? NoiseReductionMode.defaultValue,
                 localVQEChunk: stored.enumValue(LocalVQEChunk.self, LocalVQEChunk.storageKey)
                     ?? LocalVQEChunk.defaultValue
+            ),
+            captions: CaptionSettings(
+                profanityFilterEnabled: stored.bool(ProfanityFilterPreference.storageKey)
+                    ?? ProfanityFilterPreference.defaultValue
             )
         )
     }
@@ -124,17 +129,22 @@ public struct CaptureSettings: Equatable, Sendable {
     }
 }
 
+/// What captions may show, whichever provider produced them.
+public struct CaptionSettings: Equatable, Sendable {
+    /// Apple filters its own results; Soniox's are filtered by `ProfanityFilter`.
+    public var profanityFilterEnabled: Bool
+
+    public init(profanityFilterEnabled: Bool = ProfanityFilterPreference.defaultValue) {
+        self.profanityFilterEnabled = profanityFilterEnabled
+    }
+}
+
 /// Apple SpeechAnalyzer recognition.
 public struct AppleSpeechSettings: Equatable, Sendable {
     public var vadSensitivity: VADSensitivity
-    public var profanityFilterEnabled: Bool
 
-    public init(
-        vadSensitivity: VADSensitivity = VADSensitivity.defaultValue,
-        profanityFilterEnabled: Bool = ProfanityFilterPreference.defaultValue
-    ) {
+    public init(vadSensitivity: VADSensitivity = VADSensitivity.defaultValue) {
         self.vadSensitivity = vadSensitivity
-        self.profanityFilterEnabled = profanityFilterEnabled
     }
 }
 

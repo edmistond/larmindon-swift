@@ -74,7 +74,7 @@ For macOS use `-scheme Larmindon-macOS`. If `Project.swift` changes, regenerate 
 - **Session settings take effect at Start**, not live. `LarmindonRootView` calls
   `session.startIfIdle(kind:settings: .load())`; `SessionSettings`
   (`Sources/Core/SessionSettings.swift`) reads one snapshot from UserDefaults, grouped as
-  provider, capture, and per-provider settings. Changing one mid-session requires
+  provider, capture, per-provider, and caption settings. Changing one mid-session requires
   Stop → Start. To add a setting: key and default in `UserPreferences.swift`, a field in the
   right `SessionSettings` group plus its line in `load(from:)`, the Settings control, and a
   `SessionSettingsTests` case. The nine-argument `start(...)` is a compatibility adapter.

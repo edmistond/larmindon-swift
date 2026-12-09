@@ -1,6 +1,8 @@
 # Soniox profanity filtering implementation plan
 
-Status: planned, not implemented. Resume after the current in-progress changes are complete.
+Status: **Implemented** 2026-12-09 (#13). `ProfanityFilter` (`Sources/Core/ProfanityFilter.swift`) runs inside `SonioxSentenceAccumulator`, so previews, finals and every flush path go through it. The existing setting now covers both providers; its stored key is unchanged. The mask is a fixed `****`. Step 1's split-word suspicion was confirmed and fixed separately in #28 (1783e49).
+
+Open device check: a live Soniox session with the filter on, watching previews for false positives.
 
 ## Agreed behavior
 

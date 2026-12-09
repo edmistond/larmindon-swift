@@ -24,7 +24,7 @@ final class SessionSettingsTests: XCTestCase {
         XCTAssertEqual(settings.capture.bufferFrameCount, 768)
         XCTAssertTrue(settings.capture.voiceProcessingEnabled)
         XCTAssertEqual(settings.appleSpeech.vadSensitivity, .medium)
-        XCTAssertFalse(settings.appleSpeech.profanityFilterEnabled)
+        XCTAssertFalse(settings.captions.profanityFilterEnabled)
         XCTAssertEqual(settings.soniox.audioEncoding, .pcm)
         XCTAssertEqual(settings.soniox.opusBitRate, .kbps32)
         XCTAssertEqual(settings.soniox.flacSampleRate, .hz16000)
@@ -47,7 +47,7 @@ final class SessionSettingsTests: XCTestCase {
         XCTAssertEqual(settings.capture.bufferFrameCount, 512)
         XCTAssertFalse(settings.capture.voiceProcessingEnabled)
         XCTAssertEqual(settings.appleSpeech.vadSensitivity, .high)
-        XCTAssertTrue(settings.appleSpeech.profanityFilterEnabled)
+        XCTAssertTrue(settings.captions.profanityFilterEnabled)
         XCTAssertEqual(settings.soniox.audioEncoding, .opus)
         XCTAssertEqual(settings.soniox.opusBitRate, .kbps80)
         XCTAssertEqual(settings.soniox.flacSampleRate, .hz24000)
@@ -121,7 +121,7 @@ final class SessionSettingsTests: XCTestCase {
 
         XCTAssertEqual(session.settings.provider, .soniox)
         XCTAssertEqual(session.settings.appleSpeech.vadSensitivity, .low)
-        XCTAssertTrue(session.settings.appleSpeech.profanityFilterEnabled)
+        XCTAssertTrue(session.settings.captions.profanityFilterEnabled)
         XCTAssertEqual(session.settings.capture.bufferFrameCount, 1_024)
         XCTAssertEqual(session.settings.soniox.audioEncoding, .flac)
     }

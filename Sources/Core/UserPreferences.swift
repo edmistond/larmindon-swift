@@ -414,7 +414,8 @@ public enum CaptionTextPreference {
     }()
 }
 
-/// Apple on-device results only; Soniox is not filtered.
+/// Every provider: Apple's recognizer filters its own results, and Soniox's are filtered
+/// by the app (`ProfanityFilter`, English only). The key predates Soniox support; keep it.
 public enum ProfanityFilterPreference {
     public static let storageKey = "profanityFilterEnabled"
     public static let defaultValue = false

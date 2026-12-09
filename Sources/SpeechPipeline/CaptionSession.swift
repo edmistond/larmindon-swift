@@ -88,7 +88,7 @@ public final class CaptionSession {
     private var captureLevelTask: Task<Void, Never>?
     private var vadSensitivity: VADSensitivity { settings.appleSpeech.vadSensitivity }
     private var audioBufferFrameCount: Int { settings.capture.bufferFrameCount }
-    private var profanityFilterEnabled: Bool { settings.appleSpeech.profanityFilterEnabled }
+    private var profanityFilterEnabled: Bool { settings.captions.profanityFilterEnabled }
     private var sonioxAudioEncoding: SonioxAudioEncoding { settings.soniox.audioEncoding }
     private var sonioxOpusBitRate: SonioxOpusBitRate { settings.soniox.opusBitRate }
     private var sonioxFLACSampleRate: SonioxFLACSampleRate { settings.soniox.flacSampleRate }
@@ -180,15 +180,13 @@ public final class CaptionSession {
                 bufferFrameCount: audioBufferFrameCount,
                 voiceProcessingEnabled: voiceProcessingEnabled
             ),
-            appleSpeech: AppleSpeechSettings(
-                vadSensitivity: vadSensitivity,
-                profanityFilterEnabled: profanityFilterEnabled
-            ),
+            appleSpeech: AppleSpeechSettings(vadSensitivity: vadSensitivity),
             soniox: SonioxSettings(
                 audioEncoding: sonioxAudioEncoding,
                 opusBitRate: sonioxOpusBitRate,
                 flacSampleRate: sonioxFLACSampleRate
-            )
+            ),
+            captions: CaptionSettings(profanityFilterEnabled: profanityFilterEnabled)
         )
 
         routeManager.onRouteChange = { [weak self] in
@@ -272,7 +270,7 @@ public final class CaptionSession {
         if let vadSensitivity { next.appleSpeech.vadSensitivity = vadSensitivity }
         if let audioBufferFrameCount { next.capture.bufferFrameCount = audioBufferFrameCount }
         if let voiceProcessingEnabled { next.capture.voiceProcessingEnabled = voiceProcessingEnabled }
-        if let profanityFilterEnabled { next.appleSpeech.profanityFilterEnabled = profanityFilterEnabled }
+        if let profanityFilterEnabled { next.captions.profanityFilterEnabled = profanityFilterEnabled }
         if let sonioxAudioEncoding { next.soniox.audioEncoding = sonioxAudioEncoding }
         if let sonioxOpusBitRate { next.soniox.opusBitRate = sonioxOpusBitRate }
         if let sonioxFLACSampleRate { next.soniox.flacSampleRate = sonioxFLACSampleRate }
@@ -781,7 +779,8 @@ public final class CaptionSession {
                     diagnostics: diagnostics,
                     audioEncoding: sonioxAudioEncoding,
                     opusBitRate: sonioxOpusBitRate,
-                    flacSampleRate: sonioxFLACSampleRate
+                    flacSampleRate: sonioxFLACSampleRate,
+                    profanityFilterEnabled: profanityFilterEnabled
                 )
             }
         }
@@ -1214,13 +1213,14 @@ public final class CaptionSession {
         case .appleSpeech:
             return [
                 "vad_sensitivity": settings.appleSpeech.vadSensitivity.rawValue,
-                "profanity_filter": String(settings.appleSpeech.profanityFilterEnabled),
+                "profanity_filter": String(settings.captions.profanityFilterEnabled),
             ]
         case .soniox:
             return [
                 "audio_encoding": settings.soniox.audioEncoding.rawValue,
                 "opus_bit_rate": String(settings.soniox.opusBitRate.rawValue),
                 "flac_sample_rate": String(settings.soniox.flacSampleRate.rawValue),
+                "profanity_filter": String(settings.captions.profanityFilterEnabled),
             ]
         }
     }

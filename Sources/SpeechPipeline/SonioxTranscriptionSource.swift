@@ -115,6 +115,8 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
     /// three-hour meeting is about a thousand events.
     static let sendWindowInterval: Duration = .seconds(10)
     private var sentenceAccumulator = SonioxSentenceAccumulator()
+    /// Soniox has no filter of its own, so captions are masked here when Settings asks.
+    private let profanityFilter: ProfanityFilter?
     /// Set while tearing down, so the cancellation we asked for is not reported as a
     /// provider failure. A cancellation arriving outside a stop is a real fault.
     private var isStopping = false
@@ -148,9 +150,11 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
         gracefulShutdownTimeout: Duration = .seconds(5),
         audioEncoding: SonioxAudioEncoding = SonioxAudioEncoding.defaultValue,
         opusBitRate: SonioxOpusBitRate = SonioxOpusBitRate.defaultValue,
-        flacSampleRate: SonioxFLACSampleRate = SonioxFLACSampleRate.defaultValue
+        flacSampleRate: SonioxFLACSampleRate = SonioxFLACSampleRate.defaultValue,
+        profanityFilterEnabled: Bool = false
     ) {
         self.diagnostics = diagnostics
+        self.profanityFilter = profanityFilterEnabled ? ProfanityFilter() : nil
         self.gracefulShutdownTimeout = gracefulShutdownTimeout
         self.requestedEncoding = audioEncoding
         let encoder = SonioxWireEncoders.make(
@@ -187,7 +191,8 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
         gracefulShutdownTimeout: Duration = .seconds(5),
         audioEncoding: SonioxAudioEncoding = SonioxAudioEncoding.defaultValue,
         opusBitRate: SonioxOpusBitRate = SonioxOpusBitRate.defaultValue,
-        flacSampleRate: SonioxFLACSampleRate = SonioxFLACSampleRate.defaultValue
+        flacSampleRate: SonioxFLACSampleRate = SonioxFLACSampleRate.defaultValue,
+        profanityFilterEnabled: Bool = false
     ) {
         let makeTransport: @Sendable (URL) -> any WebSocketTransport
         if let transport {
@@ -202,8 +207,13 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
             gracefulShutdownTimeout: gracefulShutdownTimeout,
             audioEncoding: audioEncoding,
             opusBitRate: opusBitRate,
-            flacSampleRate: flacSampleRate
+            flacSampleRate: flacSampleRate,
+            profanityFilterEnabled: profanityFilterEnabled
         )
+    }
+
+    private func makeAccumulator() -> SonioxSentenceAccumulator {
+        SonioxSentenceAccumulator(filter: profanityFilter)
     }
 
     public func start() async throws {
@@ -218,7 +228,7 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
         try await requireActiveStartup()
         runStartedAt = .now
         await record(category: "provider", name: "run_started", fields: runManifestFields())
-        sentenceAccumulator = SonioxSentenceAccumulator()
+        sentenceAccumulator = makeAccumulator()
         let client = makeClient()
         self.client = client
         let events = try await client.start()
@@ -278,6 +288,7 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
             "speaker_diarization": "true",
             "endpoint_detection": "false",
             "stream_resume": "true",
+            "profanity_filter": String(profanityFilter != nil),
             "logging_mode": "operational",
             "send_window_ms": String(Self.sendWindowInterval.wholeMicroseconds / 1_000),
             "stale_threshold_ms": String(SonioxFreshness.staleThreshold.wholeMicroseconds / 1_000),
@@ -848,7 +859,7 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
             throw error
         }
 
-        sentenceAccumulator = SonioxSentenceAccumulator()
+        sentenceAccumulator = makeAccumulator()
         beginConnection(client: client, events: events)
         reconnects += 1
         let outage = disconnectedSince.map { $0.duration(to: .now) } ?? .zero

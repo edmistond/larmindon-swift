@@ -131,9 +131,9 @@ public struct PreferencesView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
-                Toggle("Filter profanity on device", isOn: $profanityFilterEnabled)
+                Toggle("Filter profanity", isOn: $profanityFilterEnabled)
                 Text(
-                    "Replaces profane words in Apple’s on-device results. Takes effect the next time on-device captioning starts."
+                    "On device, Apple’s recognizer replaces profane words itself. With Soniox, the app masks a fixed list of English swear words as ****, leaving anything ambiguous alone. Takes effect the next time captioning starts."
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
