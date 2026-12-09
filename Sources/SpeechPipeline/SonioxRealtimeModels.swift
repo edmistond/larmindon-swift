@@ -3,7 +3,7 @@ import Foundation
 public struct SonioxRealtimeConfiguration: Encodable, Equatable, Sendable,
     CustomDebugStringConvertible
 {
-    public static let defaultModel = "stt-rt-v5"
+    public static let defaultModel = "stt-rt-v6"
 
     /// Sent with the WebSocket upgrade request, never encoded in the start message.
     public let apiKey: String

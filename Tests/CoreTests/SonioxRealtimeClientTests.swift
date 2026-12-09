@@ -34,7 +34,7 @@ final class SonioxRealtimeClientTests: XCTestCase {
         )
         XCTAssertNil(json["api_key"])
         XCTAssertFalse(messages[0].contains("test-api-key"))
-        XCTAssertEqual(json["model"] as? String, "stt-rt-v5")
+        XCTAssertEqual(json["model"] as? String, "stt-rt-v6")
         XCTAssertEqual(json["audio_format"] as? String, "pcm_s16le")
         XCTAssertEqual(json["sample_rate"] as? Int, 16_000)
         XCTAssertEqual(json["num_channels"] as? Int, 1)
