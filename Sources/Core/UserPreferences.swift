@@ -511,9 +511,9 @@ public enum NoiseReductionMode: String, CaseIterable, Identifiable, Sendable {
         case .off:
             return "Off"
         case .localVQE:
-            return "LocalVQE (experimental)"
+            return "LocalVQE v1.3 (experimental)"
         case .localVQESmall:
-            return "LocalVQE small (experimental)"
+            return "LocalVQE small, v1.2 (experimental)"
         }
     }
 }
