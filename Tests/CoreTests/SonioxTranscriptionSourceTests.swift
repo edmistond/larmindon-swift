@@ -271,6 +271,37 @@ final class SonioxTranscriptionSourceTests: XCTestCase {
         XCTAssertEqual(accumulator.preview(nonFinalTokens: []), [])
     }
 
+    /// Soniox tokens are word pieces that carry their own spacing, and a word's first piece
+    /// can be final while the rest is not. The preview used to trim both halves and glue
+    /// them back with a guessed space, so "Great" showed as "Gre at" until it finalized.
+    func testPreviewDoesNotSplitAWordAcrossTheFinalizationBoundary() throws {
+        var accumulator = SonioxSentenceAccumulator()
+        _ = accumulator.consume(
+            finalizedTokens: try decodeTokens(
+                """
+                [
+                  {"text":"That","is_final":true,"speaker":"1"},
+                  {"text":" was","is_final":true,"speaker":"1"},
+                  {"text":" gre","is_final":true,"speaker":"1"}
+                ]
+                """
+            )
+        )
+        XCTAssertEqual(
+            accumulator.preview(
+                nonFinalTokens: try decodeTokens(
+                    """
+                    [
+                      {"text":"at","is_final":false,"speaker":"1"},
+                      {"text":" work","is_final":false,"speaker":"1"}
+                    ]
+                    """
+                )
+            ),
+            [CaptionSegment(text: "That was great work", speakerID: "1")]
+        )
+    }
+
     func testSentenceAccumulatorSplitsCompletedSentenceInsideBatch()
         throws
     {

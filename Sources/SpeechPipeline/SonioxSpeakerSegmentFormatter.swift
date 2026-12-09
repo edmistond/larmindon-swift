@@ -3,6 +3,15 @@ import Foundation
 
 struct SonioxSpeakerSegmentFormatter {
     static func segments(tokens: [SonioxToken]) -> [CaptionSegment] {
+        untrimmedSegments(tokens: tokens).compactMap { segment in
+            let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? nil : CaptionSegment(text: text, speakerID: segment.speakerID)
+        }
+    }
+
+    /// Splits at speaker changes, keeping each segment's text exactly as the tokens spell
+    /// it, leading space included, so it can be joined to text before it.
+    static func untrimmedSegments(tokens: [SonioxToken]) -> [CaptionSegment] {
         var segments: [CaptionSegment] = []
         var text = ""
         var currentSpeaker: String?
@@ -10,36 +19,18 @@ struct SonioxSpeakerSegmentFormatter {
         for token in tokens {
             let speaker = normalizedSpeaker(token.speaker)
             if let speaker, speaker != currentSpeaker {
-                appendSegment(
-                    text: &text,
-                    speakerID: currentSpeaker,
-                    to: &segments
-                )
+                if !text.isEmpty {
+                    segments.append(CaptionSegment(text: text, speakerID: currentSpeaker))
+                }
+                text = ""
                 currentSpeaker = speaker
             }
             text.append(token.text)
         }
-
-        appendSegment(
-            text: &text,
-            speakerID: currentSpeaker,
-            to: &segments
-        )
-        return segments
-    }
-
-    private static func appendSegment(
-        text: inout String,
-        speakerID: String?,
-        to segments: inout [CaptionSegment]
-    ) {
-        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !cleaned.isEmpty {
-            segments.append(
-                CaptionSegment(text: cleaned, speakerID: speakerID)
-            )
+        if !text.isEmpty {
+            segments.append(CaptionSegment(text: text, speakerID: currentSpeaker))
         }
-        text = ""
+        return segments
     }
 
     static func normalizedSpeaker(_ speaker: String?) -> String? {

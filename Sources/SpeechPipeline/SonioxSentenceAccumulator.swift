@@ -31,28 +31,38 @@ struct SonioxSentenceAccumulator {
         return completed
     }
 
+    /// Joins the pending final text and the non-final tail as Soniox spelled them. Tokens
+    /// carry their own spacing, and a word can straddle the two (`" gre"` final, `"at"` not),
+    /// so the parts are concatenated untrimmed and each segment is trimmed only at the end.
     func preview(
         nonFinalTokens: [SonioxToken]
     ) -> [CaptionSegment] {
         var segments: [CaptionSegment] = []
-        let pending = pendingText.trimmingCharacters(
-            in: .whitespacesAndNewlines
-        )
-        if !pending.isEmpty {
+        if !pendingText.isEmpty {
             segments.append(
                 CaptionSegment(
-                    text: pending,
+                    text: pendingText,
                     speakerID: pendingSpeakerID
                 )
             )
         }
 
-        for segment in SonioxSpeakerSegmentFormatter.segments(
+        for segment in SonioxSpeakerSegmentFormatter.untrimmedSegments(
             tokens: nonFinalTokens
         ) {
-            Self.appendCoalescing(segment, to: &segments)
+            if let previous = segments.last, previous.speakerID == segment.speakerID {
+                segments[segments.count - 1] = CaptionSegment(
+                    text: previous.text + segment.text,
+                    speakerID: segment.speakerID
+                )
+            } else {
+                segments.append(segment)
+            }
         }
-        return segments
+        return segments.compactMap { segment in
+            let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? nil : CaptionSegment(text: text, speakerID: segment.speakerID)
+        }
     }
 
     mutating func finish() -> [CaptionSegment] {
@@ -77,34 +87,6 @@ struct SonioxSentenceAccumulator {
         }
         pendingText = ""
         pendingSpeakerID = nil
-    }
-
-    private static func appendCoalescing(
-        _ segment: CaptionSegment,
-        to segments: inout [CaptionSegment]
-    ) {
-        guard let previous = segments.last,
-            previous.speakerID == segment.speakerID
-        else {
-            segments.append(segment)
-            return
-        }
-
-        segments[segments.count - 1] = CaptionSegment(
-            text: joined(previous.text, segment.text),
-            speakerID: segment.speakerID
-        )
-    }
-
-    private static func joined(_ first: String, _ second: String) -> String {
-        guard let firstCharacter = second.first else { return first }
-        if first.last?.isWhitespace == true
-            || firstCharacter.isWhitespace
-            || ".,!?;:)]}”’".contains(firstCharacter)
-        {
-            return first + second
-        }
-        return first + " " + second
     }
 
     private static func sentencePieces(
