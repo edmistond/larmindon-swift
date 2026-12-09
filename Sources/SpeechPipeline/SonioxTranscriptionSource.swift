@@ -139,6 +139,9 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
             audioFormat: encoder.audioFormat,
             languageHints: ["en"],
             speakerDiarizationEnabled: true,
+            // Off on purpose: Soniox documents that endpoint detection lowers recognition and
+            // diarization accuracy. The cost is final tokens landing 5–6 s behind speech;
+            // unfinalized text is on screen in about 1 s, which is what the reader follows (#25).
             endpointDetectionEnabled: false
         )
         self.makeTransport = makeTransport
