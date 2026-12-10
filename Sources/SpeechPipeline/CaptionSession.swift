@@ -37,6 +37,9 @@ public final class CaptionSession {
     public private(set) var microphoneConfiguration = MicrophoneCaptureConfiguration()
     public private(set) var isApplyingMicrophoneConfiguration = false
     public private(set) var microphoneConfigurationError: String?
+    /// Test seam: where per-input microphone settings are saved.
+    @ObservationIgnored
+    var microphoneConfigurationStore = MicrophoneConfigurationStore()
     /// True between an interruption starting and recovery resolving either way. The session
     /// is still nominally running, but no audio is arriving — without this the status line
     /// keeps claiming "Listening", and an empty caption view reads as a quiet room rather
@@ -737,7 +740,9 @@ public final class CaptionSession {
         do {
             try await routeManager.configureForInputSelection(configuration: resolvedConfiguration)
             microphoneConfiguration = resolvedConfiguration
-            saveMicrophoneConfiguration(resolvedConfiguration)
+            #if os(iOS)
+            microphoneConfigurationStore.save(resolvedConfiguration)
+            #endif
             microphoneCapabilities.refresh()
 
             if shouldRestart {
@@ -789,29 +794,7 @@ public final class CaptionSession {
             return
         }
 
-        microphoneConfiguration = Self.resolvedMicrophoneConfiguration(
-            inputPortID: inputPortID,
-            storedConfiguration: MicrophoneConfigurationStore.load(inputPortID: inputPortID)
-        )
-        #endif
-    }
-
-    static func resolvedMicrophoneConfiguration(
-        inputPortID: String,
-        storedConfiguration: MicrophoneCaptureConfiguration?
-    ) -> MicrophoneCaptureConfiguration {
-        guard let storedConfiguration,
-            storedConfiguration.inputPortID == inputPortID
-        else {
-            return MicrophoneCaptureConfiguration(inputPortID: inputPortID)
-        }
-        return storedConfiguration
-    }
-
-    private func saveMicrophoneConfiguration(_ configuration: MicrophoneCaptureConfiguration) {
-        #if os(iOS)
-        guard let inputPortID = configuration.inputPortID else { return }
-        MicrophoneConfigurationStore.save(configuration, inputPortID: inputPortID)
+        microphoneConfiguration = microphoneConfigurationStore.configuration(forInput: inputPortID)
         #endif
     }
 

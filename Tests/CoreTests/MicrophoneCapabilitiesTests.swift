@@ -72,9 +72,9 @@ final class MicrophoneCapabilitiesTests: XCTestCase {
             polarPatternID: "cardioid"
         )
 
-        let resolvedConfiguration = CaptionSession.resolvedMicrophoneConfiguration(
+        let resolvedConfiguration = MicrophoneConfigurationStore.resolved(
             inputPortID: "hearing-aid",
-            storedConfiguration: staleConfiguration
+            stored: staleConfiguration
         )
 
         XCTAssertEqual(resolvedConfiguration.inputPortID, "hearing-aid")
