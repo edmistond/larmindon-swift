@@ -171,24 +171,31 @@ public struct CaptionDisplayView: View {
                 scrollPosition.scrollTo(edge: request.target == .top ? .top : .bottom)
             }
         }
-        .alert(
-            renamePromptTitle,
-            isPresented: isRenamingSpeaker,
-            presenting: speakerRenamer.editingSpeaker
-        ) { speaker in
-            TextField("Name", text: $speakerNameDraft)
-            Button("Save") {
-                onRenameSpeaker?(speaker, speakerNameDraft)
-            }
-            .keyboardShortcut(.defaultAction)
-            if speakerNames[speaker] != nil {
-                Button("Reset to \"\(SpeakerLabel.title(for: speaker.id))\"") {
-                    onRenameSpeaker?(speaker, "")
+        .background {
+            // Hosted on its own view so it can drop the theme tint: iOS draws the default
+            // button on its own blue fill but colors the label with the tint, and a dark
+            // theme tint like Rosé Pine's left "Save" nearly invisible.
+            Color.clear
+                .alert(
+                    renamePromptTitle,
+                    isPresented: isRenamingSpeaker,
+                    presenting: speakerRenamer.editingSpeaker
+                ) { speaker in
+                    TextField("Name", text: $speakerNameDraft)
+                    Button("Save") {
+                        onRenameSpeaker?(speaker, speakerNameDraft)
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    if speakerNames[speaker] != nil {
+                        Button("Reset to \"\(SpeakerLabel.title(for: speaker.id))\"") {
+                            onRenameSpeaker?(speaker, "")
+                        }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: { _ in
+                    Text("Shown in the captions and the copied transcript until you clear them.")
                 }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("Shown in the captions and the copied transcript until you clear them.")
+                .tint(Color.accentColor)
         }
         .onChange(of: speakerRenamer.editingSpeaker) { _, speaker in
             guard let speaker else { return }
