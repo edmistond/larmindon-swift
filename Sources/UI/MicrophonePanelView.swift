@@ -5,8 +5,7 @@ import SwiftUI
 /// absorbed the old debug panel — the two exposed mostly the same information.
 public struct MicrophonePanelView: View {
     @Bindable private var session: CaptionSession
-    @State private var draftConfiguration = MicrophoneCaptureConfiguration()
-    @State private var hasEditedConfiguration = false
+    @State private var draft = MicrophoneConfigurationDraft()
     @AppStorage(AudioCaptureBufferFrames.storageKey)
     private var audioBufferFrameCount = AudioCaptureBufferFrames.defaultValue
 
@@ -89,10 +88,7 @@ public struct MicrophonePanelView: View {
         .onChange(of: session.routeManager.currentInputName) {
             session.microphoneCapabilities.refresh()
             #if os(iOS)
-            draftConfiguration = MicrophoneCaptureConfiguration(
-                inputPortID: session.routeManager.currentRouteInputs.first?.id
-            )
-            hasEditedConfiguration = true
+            draft.inputChanged(to: session.routeManager.currentRouteInputs.first?.id)
             #endif
         }
         .onChange(of: session.microphoneConfiguration) {
@@ -248,13 +244,10 @@ public struct MicrophonePanelView: View {
             .disabled(selectedDataSource == nil || session.isApplyingMicrophoneConfiguration)
 
             if selectedPattern?.pattern == .stereo {
-                Picker("Stereo orientation", selection: $draftConfiguration.stereoOrientation) {
+                Picker("Stereo orientation", selection: orientationSelection) {
                     ForEach(MicrophoneStereoOrientation.allCases) { orientation in
                         Text(orientation.title).tag(orientation)
                     }
-                }
-                .onChange(of: draftConfiguration.stereoOrientation) {
-                    hasEditedConfiguration = true
                 }
                 .disabled(session.isApplyingMicrophoneConfiguration)
             }
@@ -268,7 +261,7 @@ public struct MicrophonePanelView: View {
 
             Button {
                 Task {
-                    let applied = await session.applyMicrophoneConfiguration(draftConfiguration)
+                    let applied = await session.applyMicrophoneConfiguration(draft.configuration)
                     if applied {
                         synchronizeDraft()
                     }
@@ -283,7 +276,7 @@ public struct MicrophonePanelView: View {
                 }
             }
             .buttonStyle(.borderedProminent)
-            .disabled(!hasEditedConfiguration || session.isApplyingMicrophoneConfiguration)
+            .disabled(!draft.isEdited || session.isApplyingMicrophoneConfiguration)
         }
     }
 
@@ -315,50 +308,42 @@ public struct MicrophonePanelView: View {
 
     private var dataSourceSelection: Binding<String?> {
         Binding(
-            get: { draftConfiguration.dataSourceID },
-            set: { newValue in
-                draftConfiguration.dataSourceID = newValue
-                let supportedIDs = selectedDataSource?.supportedPatterns.map(\.id) ?? []
-                if !supportedIDs.contains(draftConfiguration.polarPatternID ?? "") {
-                    draftConfiguration.polarPatternID = nil
-                }
-                hasEditedConfiguration = true
-            }
+            get: { draft.configuration.dataSourceID },
+            set: { draft.selectDataSource($0, from: dataSources) }
         )
     }
 
     private var patternSelection: Binding<String?> {
         Binding(
-            get: { draftConfiguration.polarPatternID },
-            set: { newValue in
-                draftConfiguration.polarPatternID = newValue
-                hasEditedConfiguration = true
-            }
+            get: { draft.configuration.polarPatternID },
+            set: { draft.selectPattern($0) }
         )
     }
 
+    private var orientationSelection: Binding<MicrophoneStereoOrientation> {
+        Binding(
+            get: { draft.configuration.stereoOrientation },
+            set: { draft.setStereoOrientation($0) }
+        )
+    }
+
+    private var dataSources: [MicrophoneDataSourceOption] {
+        session.microphoneCapabilities.snapshot?.dataSources ?? []
+    }
+
     private var selectedDataSource: MicrophoneDataSourceOption? {
-        session.microphoneCapabilities.snapshot?.dataSources.first {
-            $0.id == draftConfiguration.dataSourceID
-        }
+        draft.selectedDataSource(in: dataSources)
     }
 
     private var selectedPattern: MicrophonePolarPatternOption? {
-        selectedDataSource?.supportedPatterns.first {
-            $0.id == draftConfiguration.polarPatternID
-        }
+        draft.selectedPattern(in: dataSources)
     }
 
     private func synchronizeDraft() {
-        let currentInputID = session.routeManager.currentRouteInputs.first?.id
-        if session.microphoneConfiguration.inputPortID == nil
-            || session.microphoneConfiguration.inputPortID == currentInputID
-        {
-            draftConfiguration = session.microphoneConfiguration
-        } else {
-            draftConfiguration = MicrophoneCaptureConfiguration(inputPortID: currentInputID)
-        }
-        hasEditedConfiguration = false
+        draft.reset(
+            to: session.microphoneConfiguration,
+            currentInputID: session.routeManager.currentRouteInputs.first?.id
+        )
     }
 
     private func dataSourceName(id: String?, in snapshot: MicrophoneCapabilitySnapshot) -> String? {
@@ -372,7 +357,7 @@ public struct MicrophonePanelView: View {
         _ snapshot: MicrophoneCapabilitySnapshot
     ) -> (pattern: MicrophonePolarPattern, name: String, orientation: String?)? {
         #if os(iOS)
-        if hasEditedConfiguration, let selectedPattern {
+        if draft.isEdited, let selectedPattern {
             return (selectedPattern.pattern, selectedPattern.name, selectedDataSource?.orientation)
         }
         #endif
