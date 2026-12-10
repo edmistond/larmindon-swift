@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Drive the Larmindon macOS app from the command line (issue #30).
+
+    scripts/larmindon replay --source RECORDING [--provider soniox] [--noise localvqe_small] ...
+
+Starts one replay in the running app through a larmindon://replay link, waits for it to
+finish, and prints the run folder (captions.jsonl, replay.json). Exit status: 0 when the
+whole recording played, 1 when the run stopped early or timed out, 2 when the app refused
+the request or it never started. Runs are real time, so a loop over a settings matrix takes
+as long as the recordings it replays.
+
+Values are the app's stored spellings, checked by the app itself: provider apple|soniox,
+noise off|localvqe|localvqe_small, chunk 16ms|256ms, encoding pcm|opus|flac,
+opus bit rate 24000|32000|50000|80000, FLAC sample rate 16000|24000. Anything not given
+uses the app's current setting.
+"""
+
+import argparse
+import json
+import pathlib
+import re
+import subprocess
+import sys
+import time
+import urllib.parse
+import uuid
+
+BUNDLE_ID = "com.davidedmiston.larmindon"
+DEPLOYED_APP = pathlib.Path.home() / "Larmindon_macOS.app"
+
+OVERRIDES = [
+    # (flag, link parameter)
+    ("provider", "provider"),
+    ("noise", "noise"),
+    ("chunk", "chunk"),
+    ("encoding", "encoding"),
+    ("opus_bit_rate", "opus_bit_rate"),
+    ("flac_sample_rate", "flac_sample_rate"),
+]
+
+
+def recording_folder(source: pathlib.Path) -> pathlib.Path:
+    """Where runs land: a shared .zip is unzipped beside itself by the app."""
+    return source.with_suffix("") if source.suffix.lower() == ".zip" else source
+
+
+def replay_url(source: pathlib.Path, request_id: str, overrides: dict) -> str:
+    query = [("source", str(source)), ("request", request_id)]
+    query += [(name, str(value)) for name, value in overrides.items() if value is not None]
+    return "larmindon://replay?" + urllib.parse.urlencode(query, quote_via=urllib.parse.quote)
+
+
+def running_app() -> pathlib.Path | None:
+    out = subprocess.run(
+        ["lsappinfo", "info", "-only", "bundlepath", BUNDLE_ID],
+        capture_output=True, text=True, check=False,
+    ).stdout
+    match = re.search(r'bundle path="([^"]+)"', out)
+    return pathlib.Path(match.group(1)) if match else None
+
+
+def handles_replay_links(app: pathlib.Path) -> bool:
+    """False for builds from before replay links existed, which would ignore the request."""
+    plist = app / "Contents" / "Info.plist"
+    result = subprocess.run(
+        ["plutil", "-extract", "CFBundleURLTypes", "json", "-o", "-", str(plist)],
+        capture_output=True, text=True, check=False,
+    )
+    if result.returncode != 0:
+        return False
+    schemes = [s for entry in json.loads(result.stdout) for s in entry.get("CFBundleURLSchemes", [])]
+    return "larmindon" in schemes
+
+
+def choose_app(requested: str | None) -> pathlib.Path | None:
+    if requested:
+        return pathlib.Path(requested).expanduser().resolve()
+    return running_app() or (DEPLOYED_APP if DEPLOYED_APP.exists() else None)
+
+
+def find_run(replays: pathlib.Path, request_id: str) -> pathlib.Path | None:
+    if not replays.is_dir():
+        return None
+    for run in replays.iterdir():
+        meta = run / "replay.json"
+        if run.is_dir() and meta.is_file():
+            try:
+                if json.loads(meta.read_text()).get("requestID") == request_id:
+                    return run
+            except (json.JSONDecodeError, OSError):
+                continue  # mid-write; try again next poll
+    return None
+
+
+def read_json(path: pathlib.Path) -> dict | None:
+    try:
+        return json.loads(path.read_text())
+    except (FileNotFoundError, json.JSONDecodeError):
+        return None
+
+
+def recording_duration(folder: pathlib.Path) -> float | None:
+    meta = read_json(folder / "recording.json")
+    return float(meta["durationSeconds"]) if meta and "durationSeconds" in meta else None
+
+
+def replay(args: argparse.Namespace) -> int:
+    source = pathlib.Path(args.source).expanduser().resolve()
+    if not source.exists():
+        print(f"larmindon: {source} does not exist", file=sys.stderr)
+        return 2
+    folder = recording_folder(source)
+    replays = folder / "replays"
+    request_id = uuid.uuid4().hex[:12]
+    overrides = {param: getattr(args, flag) for flag, param in OVERRIDES}
+    url = replay_url(source, request_id, overrides)
+
+    app = choose_app(args.app)
+    if app is not None and not handles_replay_links(app):
+        print(f"larmindon: {app} predates replay links; quit it and run a current build", file=sys.stderr)
+        return 2
+    command = ["open", "-g"] + (["-a", str(app)] if app else []) + [url]
+    subprocess.run(command, check=True)
+    print(f"requested {request_id}: {url}", file=sys.stderr)
+
+    rejected = replays / f"rejected-{request_id}.json"
+    start_deadline = time.monotonic() + args.start_timeout
+    run = None
+    while run is None:
+        refusal = read_json(rejected)
+        if refusal:
+            print(f"larmindon: refused: {refusal.get('reason')}", file=sys.stderr)
+            return 2
+        run = find_run(replays, request_id)
+        if run is None:
+            if time.monotonic() > start_deadline:
+                print(
+                    f"larmindon: no run started within {args.start_timeout:.0f} s. Is the app busy "
+                    "or showing an alert? Its diagnostics record replay_link_refused with the reason.",
+                    file=sys.stderr,
+                )
+                return 2
+            time.sleep(0.5)
+
+    timeout = args.timeout
+    if timeout is None:
+        duration = recording_duration(folder)
+        timeout = (duration or 3600) * 1.2 + 60
+    deadline = time.monotonic() + timeout
+    while True:
+        meta = read_json(run / "replay.json") or {}
+        reason = meta.get("endReason")
+        if reason:
+            print(run)
+            if reason != "completed":
+                print(f"larmindon: run ended early ({reason})", file=sys.stderr)
+                return 1
+            return 0
+        if time.monotonic() > deadline:
+            print(run)
+            print(f"larmindon: still running after {timeout:.0f} s; giving up waiting", file=sys.stderr)
+            return 1
+        time.sleep(1)
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="larmindon", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    rp = commands.add_parser("replay", help="replay a saved recording in the running app")
+    rp.add_argument("--source", required=True, help="recording folder, or the .zip shared from an iPhone")
+    rp.add_argument("--provider", help="apple | soniox")
+    rp.add_argument("--noise", "--noise-filtering", dest="noise", help="off | localvqe | localvqe_small")
+    rp.add_argument("--chunk", help="LocalVQE chunk: 16ms | 256ms")
+    rp.add_argument("--encoding", help="Soniox upload: pcm | opus | flac")
+    rp.add_argument("--opus-bit-rate", dest="opus_bit_rate", help="24000 | 32000 | 50000 | 80000")
+    rp.add_argument("--flac-sample-rate", dest="flac_sample_rate", help="16000 | 24000")
+    rp.add_argument("--app", help="app bundle to send the request to (default: the running one, "
+                    f"else {DEPLOYED_APP})")
+    rp.add_argument("--start-timeout", type=float, default=30, help="seconds to wait for the run to start")
+    rp.add_argument("--timeout", type=float, help="seconds to wait for the run to finish "
+                    "(default: recording length x 1.2 + 60)")
+    args = parser.parse_args(argv)
+    return replay(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
