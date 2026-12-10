@@ -61,7 +61,15 @@ let iOSInfoPlist: [String: Plist.Value] = sharedPrivacyPlist.merging([
 
 let macOSInfoPlist: [String: Plist.Value] = sharedPrivacyPlist.merging([
     // Only the App Store needs a category, but xcodebuild warns on every build without one.
-    "LSApplicationCategoryType": "public.app-category.utilities"
+    "LSApplicationCategoryType": "public.app-category.utilities",
+    // `larmindon://replay?…` starts a replay from a script (issue #30, `scripts/larmindon`).
+    "CFBundleURLTypes": .array([
+        .dictionary([
+            "CFBundleURLName": .string("com.davidedmiston.larmindon.replay"),
+            "CFBundleTypeRole": .string("Viewer"),
+            "CFBundleURLSchemes": .array([.string("larmindon")]),
+        ])
+    ]),
 ]) { _, newValue in newValue }
 
 let project = Project(

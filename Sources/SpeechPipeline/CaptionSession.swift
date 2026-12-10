@@ -292,8 +292,10 @@ public final class CaptionSession {
     /// processing stage and the selected provider run exactly as they do live. Each run
     /// writes its captions and settings to `<recording>/replays/` for scoring. A replay is
     /// never itself recorded. It stops on its own at the end of the recording.
-    public func startReplay(of folder: URL, settings: SessionSettings) throws {
-        let request = try ReplayRequest(folder: folder)
+    /// `requestID`, when a script started the run, is echoed into `replay.json`.
+    public func startReplay(of folder: URL, settings: SessionSettings, requestID: String? = nil) throws {
+        var request = try ReplayRequest(folder: folder)
+        request.requestID = requestID
         var settings = settings
         settings.recording.enabled = false
         beginStart(kind: .live, settings: settings, replay: request)
@@ -1161,6 +1163,7 @@ public final class CaptionSession {
         let info = Bundle.main.infoDictionary ?? [:]
         let run = ReplayRunMetadata(
             recording: replay.name,
+            requestID: replay.requestID,
             startedAt: AudioRecordingMetadata.timestamp(startedAt),
             provider: mode.diagnosticProviderID,
             providerSettings: settings.providerDiagnosticFields(for: mode),

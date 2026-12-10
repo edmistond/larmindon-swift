@@ -9,6 +9,9 @@ import AppKit
 @main
 struct LarmindonApp: App {
     @State private var session = CaptionSession()
+    #if os(macOS)
+    @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var appDelegate
+    #endif
 
     var body: some Scene {
         WindowGroup {
@@ -23,6 +26,9 @@ struct LarmindonApp: App {
                 .task {
                     await AudioRecordingCleanup.run()
                 }
+                #if os(macOS)
+                .onAppear { appDelegate.attach(session) }
+                #endif
         }
         #if os(macOS)
         .commands {
@@ -46,6 +52,50 @@ struct LarmindonApp: App {
 }
 
 #if os(macOS)
+/// Receives `larmindon://replay?…` links (issue #30) as Apple Events, so they reach the
+/// existing window instead of SwiftUI opening a new one for each URL. Links that arrive
+/// while the app is still launching wait until the session is attached.
+final class MacAppDelegate: NSObject, NSApplicationDelegate {
+    private var session: CaptionSession?
+    private var pending: [URL] = []
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSAppleEventManager.shared().setEventHandler(
+            self,
+            andSelector: #selector(handleGetURL(_:withReply:)),
+            forEventClass: AEEventClass(kInternetEventClass),
+            andEventID: AEEventID(kAEGetURL)
+        )
+    }
+
+    @MainActor
+    func attach(_ session: CaptionSession) {
+        guard self.session == nil else { return }
+        self.session = session
+        let waiting = pending
+        pending = []
+        waiting.forEach(open)
+    }
+
+    @MainActor
+    @objc private func handleGetURL(_ event: NSAppleEventDescriptor, withReply reply: NSAppleEventDescriptor) {
+        guard let text = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue,
+            let url = URL(string: text)
+        else { return }
+        if session == nil {
+            pending.append(url)
+        } else {
+            open(url)
+        }
+    }
+
+    @MainActor
+    private func open(_ url: URL) {
+        guard let session, ReplayLaunchLink.matches(url) else { return }
+        ReplayLaunchHandler.handle(url, session: session)
+    }
+}
+
 private struct TranscriptCommands: Commands {
     let session: CaptionSession
 

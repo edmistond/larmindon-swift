@@ -117,6 +117,54 @@ final class RecordingReplayTests: XCTestCase {
                 atPath: runs[0].appending(path: "captions.jsonl").path(percentEncoded: false)))
     }
 
+    /// Issue #30: a replay link runs with its overrides, tags the run with its request ID,
+    /// and a second link while it runs is refused rather than replacing it.
+    func testReplayLinkStartsTaggedRunAndRefusesWhileBusy() async throws {
+        let folder = try makeRecording()
+        let session = CaptionSession(
+            selectedSourceKind: .live,
+            diagnostics: DiagnosticRecorder(capacity: 200),
+            credentialStore: StubCredentials()
+        )
+        let source = CountingSource()
+        session.sourceFactory = { _, _ in source }
+        session.replayPace = .unpaced
+        let defaults = UserDefaults(suiteName: "ReplayLinkTests-\(UUID().uuidString)")!
+        var components = URLComponents()
+        components.scheme = "larmindon"
+        components.host = "replay"
+        components.queryItems = [
+            URLQueryItem(name: "source", value: folder.path(percentEncoded: false)),
+            URLQueryItem(name: "request", value: "first"),
+            URLQueryItem(name: "provider", value: "soniox"),
+            URLQueryItem(name: "encoding", value: "opus"),
+        ]
+
+        XCTAssertEqual(ReplayLaunchHandler.handle(components.url!, session: session, defaults: defaults), .started)
+        components.queryItems![1].value = "second"
+        guard case .refused = ReplayLaunchHandler.handle(components.url!, session: session, defaults: defaults) else {
+            return XCTFail("a link must not replace a running session")
+        }
+
+        let deadline = ContinuousClock.now + .seconds(10)
+        while ContinuousClock.now < deadline {
+            if session.replayingRecordingName == nil, source.frames > 0, session.canStartIfIdle { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let replays = folder.appending(path: "replays")
+        let entries = try FileManager.default.contentsOfDirectory(at: replays, includingPropertiesForKeys: nil)
+        let runs = entries.filter(\.hasDirectoryPath)
+        XCTAssertEqual(runs.count, 1)
+        let run = try JSONDecoder().decode(
+            ReplayRunMetadata.self, from: Data(contentsOf: runs[0].appending(path: "replay.json")))
+        XCTAssertEqual(run.requestID, "first")
+        XCTAssertEqual(run.endReason, "completed")
+        XCTAssertEqual(run.provider, "soniox")
+        XCTAssertEqual(run.providerSettings["audio_encoding"], "opus")
+        XCTAssertTrue(
+            FileManager.default.fileExists(atPath: replays.appending(path: "rejected-second.json").path))
+    }
+
     private struct StubCredentials: ProviderCredentialStore {
         func hasCredential(for provider: TranscriptionMode) -> Bool { true }
         func credential(for provider: TranscriptionMode) throws -> String? { "test-key" }

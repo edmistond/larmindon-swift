@@ -6,6 +6,8 @@ public struct ReplayRequest: Equatable, Sendable {
     public let folder: URL
     let metadata: AudioRecordingMetadata
     let segmentURLs: [URL]
+    /// Set when a replay link started the run (`ReplayLaunchLink`).
+    var requestID: String?
 
     public var name: String { folder.lastPathComponent }
 
@@ -192,6 +194,8 @@ final class RecordingReplayDriver: AudioCaptureDriving {
 struct ReplayRunMetadata: Codable, Equatable, Sendable {
     var formatVersion = 1
     var recording: String
+    /// The caller's ID from a replay link; absent for runs started from the menu.
+    var requestID: String?
     var startedAt: String
     var endedAt: String?
     /// `completed` when the whole recording played, `stopped` when stopped early.
