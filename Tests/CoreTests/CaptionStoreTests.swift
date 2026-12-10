@@ -146,10 +146,11 @@ final class CaptionStoreTests: XCTestCase {
             CaptionSegment(text: "Question?", speakerID: "1"),
             CaptionSegment(text: "Answer.", speakerID: "2"),
         ])
+        let dana = SpeakerKey(scope: store.speakerScope, id: "2")
 
-        store.renameSpeaker("2", to: "  Dana ")
+        store.renameSpeaker(dana, to: "  Dana ")
 
-        XCTAssertEqual(store.speakerNames, ["2": "Dana"])
+        XCTAssertEqual(store.speakerNames, [dana: "Dana"])
         XCTAssertEqual(
             store.fullTranscript,
             """
@@ -162,9 +163,10 @@ final class CaptionStoreTests: XCTestCase {
 
     func testEmptyNameRevertsToNumberedSpeaker() {
         let store = CaptionStore()
-        store.renameSpeaker("2", to: "Dana")
+        let speaker = SpeakerKey(scope: 0, id: "2")
+        store.renameSpeaker(speaker, to: "Dana")
 
-        store.renameSpeaker("2", to: "   ")
+        store.renameSpeaker(speaker, to: "   ")
 
         XCTAssertTrue(store.speakerNames.isEmpty)
     }
@@ -172,11 +174,55 @@ final class CaptionStoreTests: XCTestCase {
     func testClearForgetsSpeakerNames() {
         let store = CaptionStore()
         store.appendFinalized([CaptionSegment(text: "Hi.", speakerID: "1")])
-        store.renameSpeaker("1", to: "Dana")
+        store.renameSpeaker(SpeakerKey(scope: 0, id: "1"), to: "Dana")
 
         store.clear()
 
         XCTAssertTrue(store.speakerNames.isEmpty)
+    }
+
+    func testNewScopeKeepsEarlierNamesOnEarlierLinesOnly() {
+        let store = CaptionStore()
+        store.appendFinalized([CaptionSegment(text: "Before.", speakerID: "1")])
+        store.renameSpeaker(SpeakerKey(scope: store.speakerScope, id: "1"), to: "Dana")
+
+        store.beginSpeakerScope()
+        store.appendFinalized([CaptionSegment(text: "After.", speakerID: "1")])
+        store.replaceVolatile([CaptionSegment(text: "Still talking", speakerID: "1")])
+
+        let speakers = store.visibleCaptionLines().compactMap(\.speaker)
+        XCTAssertEqual(speakers[0].scope + 1, speakers[1].scope)
+        XCTAssertEqual(speakers[1], speakers[2], "the tail continues the new stream's speaker")
+        XCTAssertEqual(store.speakerNames[speakers[0]], "Dana")
+        XCTAssertNil(store.speakerNames[speakers[1]])
+    }
+
+    func testTranscriptMarksWhereSpeakerNumbersStartOver() {
+        let store = CaptionStore()
+        store.appendFinalized([CaptionSegment(text: "Before.", speakerID: "1")])
+        store.beginSpeakerScope()
+        store.appendFinalized([CaptionSegment(text: "After.", speakerID: "1")])
+        let restartedAt = store.finalizedChunks[1].createdAt
+
+        XCTAssertEqual(
+            store.fullTranscript,
+            """
+            [Speaker 1] Before.
+
+            \(CaptionStore.speakerNumberingDivider(at: restartedAt))
+
+            [Speaker 1] After.
+            """
+        )
+    }
+
+    func testNewScopeWithoutSpeakersAddsNoDivider() {
+        let store = CaptionStore()
+        store.appendFinalized("first")
+        store.beginSpeakerScope()
+        store.appendFinalized("second")
+
+        XCTAssertEqual(store.fullTranscript, "first\nsecond")
     }
 
     func testTranscriptWithoutSpeakersStaysUnlabelled() {

@@ -122,7 +122,7 @@ public final class CaptionSession {
     /// expires, or another Clear replaces it.
     public private(set) var canUndoClear = false
     private var clearedChunks: [TranscriptChunk] = []
-    private var clearedSpeakerNames: [String: String] = [:]
+    private var clearedSpeakerNames: [SpeakerKey: String] = [:]
     @ObservationIgnored
     private(set) var clearUndoExpiryTask: Task<Void, Never>?
     private var transitionTask: Task<Void, Never>?
@@ -356,6 +356,8 @@ public final class CaptionSession {
         do {
             let source = try makeSource(kind: sourceKind, mode: mode)
             activeSource = source
+            // Every source starts a new provider stream, restarts included.
+            store.beginSpeakerScope()
             activeAudioBufferFrameCount = sourceKind == .live ? self.audioBufferFrameCount : nil
             store.isRunning = true
             notice = nil
@@ -860,6 +862,17 @@ public final class CaptionSession {
         case .finalizedSegments(let segments):
             store.appendFinalized(segments)
             captionLog?.append(segments)
+        case .failure, .connectionInterrupted, .connectionRestored, .speakerNumberingRestarted:
+            handleProviderStatus(result)
+        }
+    }
+
+    /// The results that carry no words: provider failure, connection state, and a new
+    /// stream's speaker numbering.
+    private func handleProviderStatus(_ result: CaptionResult) {
+        switch result {
+        case .volatile, .finalized, .volatileSegments, .finalizedSegments:
+            return
         case .failure(let message):
             isReconnecting = false
             notice = SessionNotice(.error, message)
@@ -874,6 +887,8 @@ public final class CaptionSession {
             isReconnecting = true
             notice = SessionNotice(.reconnecting, message)
             phase = .reconnecting
+        case .speakerNumberingRestarted:
+            store.beginSpeakerScope()
         case .connectionRestored:
             isReconnecting = false
             if notice?.source == .reconnecting { notice = nil }

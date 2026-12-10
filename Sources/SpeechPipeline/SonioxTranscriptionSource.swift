@@ -860,6 +860,9 @@ public final class SonioxTranscriptionSource: BackgroundFinishingTranscriptionSo
         }
 
         sentenceAccumulator = makeAccumulator()
+        // Before the new stream's events start flowing, so none of them is counted
+        // against the old stream's speakers.
+        publish(.speakerNumberingRestarted)
         beginConnection(client: client, events: events)
         reconnects += 1
         let outage = disconnectedSince.map { $0.duration(to: .now) } ?? .zero

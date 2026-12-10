@@ -562,8 +562,8 @@ private struct CaptionArea: View {
                 speakerColors: speakerColors,
                 backgroundColor: backgroundColor,
                 speakerNames: session.store.speakerNames,
-                onRenameSpeaker: { speakerID, name in
-                    session.store.renameSpeaker(speakerID, to: name)
+                onRenameSpeaker: { speaker, name in
+                    session.store.renameSpeaker(speaker, to: name)
                 }
             )
             .overlay(alignment: .bottom) {

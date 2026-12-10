@@ -67,7 +67,7 @@ struct CaptureStatusTracker {
     /// only with results that carry words.
     static func isRecognizerActivity(_ result: CaptionResult, mode: TranscriptionMode) -> Bool {
         switch result {
-        case .failure, .connectionInterrupted, .connectionRestored:
+        case .failure, .connectionInterrupted, .connectionRestored, .speakerNumberingRestarted:
             return false
         case .volatile, .finalized, .volatileSegments, .finalizedSegments:
             return mode.reportsResultsDuringSilence || result.carriesTranscription

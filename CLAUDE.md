@@ -139,3 +139,8 @@ matter: **1000 ends the stream** server-side, anything else leaves it waiting (a
 for a reconnect. So abandoning a dropped socket uses 1001, and every deliberate
 `cancel()` uses 1000. Resume is only for drops: Stop never rejoins, and each Start is a
 new stream.
+
+Speaker numbers are per stream, so lines carry a speaker *scope* (`SpeakerKey`) and
+names are keyed by it. `CaptionStore.beginSpeakerScope()` runs on every source start
+and on `.speakerNumberingRestarted`, which the source sends when a fresh stream
+replaces a dropped one. A successful resume keeps the stream, so it sends none.

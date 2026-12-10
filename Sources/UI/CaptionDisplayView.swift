@@ -16,10 +16,10 @@ public struct CaptionDisplayView: View {
     /// Nil uses the system background.
     public let backgroundColor: Color?
     /// Names the user gave speakers, by speaker ID, shown in place of "Speaker N".
-    public let speakerNames: [String: String]
+    public let speakerNames: [SpeakerKey: String]
     /// Saves a speaker's name; an empty name means "Speaker N" again. Nil leaves the
     /// labels untappable.
-    public let onRenameSpeaker: ((_ speakerID: String, _ name: String) -> Void)?
+    public let onRenameSpeaker: ((_ speaker: SpeakerKey, _ name: String) -> Void)?
 
     @State private var scrollState: CaptionScrollState
     @State private var scrollPosition = ScrollPosition(edge: .top)
@@ -51,8 +51,8 @@ public struct CaptionDisplayView: View {
         textColor: Color? = nil,
         speakerColors: [Color]? = nil,
         backgroundColor: Color? = nil,
-        speakerNames: [String: String] = [:],
-        onRenameSpeaker: ((_ speakerID: String, _ name: String) -> Void)? = nil
+        speakerNames: [SpeakerKey: String] = [:],
+        onRenameSpeaker: ((_ speaker: SpeakerKey, _ name: String) -> Void)? = nil
     ) {
         self.finalizedChunks = finalizedChunks
         self.volatileCaptions = volatileCaptions
@@ -106,7 +106,7 @@ public struct CaptionDisplayView: View {
                     CaptionRow(
                         rowID: caption.id,
                         text: caption.text,
-                        speakerID: caption.speakerID,
+                        speaker: caption.speaker,
                         isVolatile: true,
                         position: volatileBlockPosition(at: index),
                         style: rowStyle
@@ -174,25 +174,25 @@ public struct CaptionDisplayView: View {
         .alert(
             renamePromptTitle,
             isPresented: isRenamingSpeaker,
-            presenting: speakerRenamer.editingSpeakerID
-        ) { speakerID in
+            presenting: speakerRenamer.editingSpeaker
+        ) { speaker in
             TextField("Name", text: $speakerNameDraft)
             Button("Save") {
-                onRenameSpeaker?(speakerID, speakerNameDraft)
+                onRenameSpeaker?(speaker, speakerNameDraft)
             }
             .keyboardShortcut(.defaultAction)
-            if speakerNames[speakerID] != nil {
-                Button("Reset to \"\(SpeakerLabel.title(for: speakerID))\"") {
-                    onRenameSpeaker?(speakerID, "")
+            if speakerNames[speaker] != nil {
+                Button("Reset to \"\(SpeakerLabel.title(for: speaker.id))\"") {
+                    onRenameSpeaker?(speaker, "")
                 }
             }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
             Text("Shown in the captions and the copied transcript until you clear them.")
         }
-        .onChange(of: speakerRenamer.editingSpeakerID) { _, speakerID in
-            guard let speakerID else { return }
-            speakerNameDraft = speakerNames[speakerID] ?? ""
+        .onChange(of: speakerRenamer.editingSpeaker) { _, speaker in
+            guard let speaker else { return }
+            speakerNameDraft = speakerNames[speaker] ?? ""
         }
         // Here rather than on the scroll view, so the pinned header's label gets it too.
         .environment(\.speakerRenamer, onRenameSpeaker == nil ? nil : speakerRenamer)
@@ -201,14 +201,14 @@ public struct CaptionDisplayView: View {
 
     private var isRenamingSpeaker: Binding<Bool> {
         Binding(
-            get: { speakerRenamer.editingSpeakerID != nil },
-            set: { if !$0 { speakerRenamer.editingSpeakerID = nil } }
+            get: { speakerRenamer.editingSpeaker != nil },
+            set: { if !$0 { speakerRenamer.editingSpeaker = nil } }
         )
     }
 
     private var renamePromptTitle: String {
-        guard let speakerID = speakerRenamer.editingSpeakerID else { return "" }
-        return "Name \(SpeakerLabel.title(for: speakerID, name: speakerNames[speakerID]))"
+        guard let speaker = speakerRenamer.editingSpeaker else { return "" }
+        return "Name \(SpeakerLabel.title(for: speaker.id, name: speakerNames[speaker]))"
     }
 
     private var scrollRequest: CaptionScrollRequest? {
@@ -226,24 +226,24 @@ public struct CaptionDisplayView: View {
         guard let last = finalizedChunks.last, let firstVolatile = volatileCaptions.first else {
             return false
         }
-        return firstVolatile.speakerID == last.speakerID
+        return firstVolatile.speaker == last.speaker
     }
 
     private func volatileBlockPosition(at index: Int) -> CaptionBlockPosition {
-        let speakerID = volatileCaptions[index].speakerID
+        let speaker = volatileCaptions[index].speaker
 
         let isBlockStart: Bool
         if index > 0 {
-            isBlockStart = volatileCaptions[index - 1].speakerID != speakerID
+            isBlockStart = volatileCaptions[index - 1].speaker != speaker
         } else if let lastFinalized = finalizedChunks.last {
-            isBlockStart = lastFinalized.speakerID != speakerID
+            isBlockStart = lastFinalized.speaker != speaker
         } else {
             isBlockStart = true
         }
 
         let isBlockEnd =
             index == volatileCaptions.count - 1
-            || volatileCaptions[index + 1].speakerID != speakerID
+            || volatileCaptions[index + 1].speaker != speaker
 
         return CaptionBlockPosition(isBlockStart: isBlockStart, isBlockEnd: isBlockEnd)
     }
@@ -260,7 +260,7 @@ struct CaptionRowStyle: Equatable {
     let fontSize: Double
     let textColor: Color?
     let speakerColors: [Color]?
-    let speakerNames: [String: String]
+    let speakerNames: [SpeakerKey: String]
 }
 
 /// The finalized lines, as a view SwiftUI can skip.
@@ -296,7 +296,7 @@ struct FinalizedCaptionRows: View, Equatable {
             CaptionRow(
                 rowID: CaptionLine.finalized(chunk).id,
                 text: chunk.text,
-                speakerID: chunk.speakerID,
+                speaker: chunk.speaker,
                 isVolatile: false,
                 position: blockPosition(at: index),
                 style: style
@@ -306,11 +306,11 @@ struct FinalizedCaptionRows: View, Equatable {
     }
 
     private func blockPosition(at index: Int) -> CaptionBlockPosition {
-        let speakerID = chunks[index].speakerID
-        let isBlockStart = index == 0 || chunks[index - 1].speakerID != speakerID
+        let speaker = chunks[index].speaker
+        let isBlockStart = index == 0 || chunks[index - 1].speaker != speaker
         let isBlockEnd: Bool
         if index + 1 < chunks.count {
-            isBlockEnd = chunks[index + 1].speakerID != speakerID
+            isBlockEnd = chunks[index + 1].speaker != speaker
         } else {
             isBlockEnd = !lastChunkContinuesIntoTail
         }
@@ -323,7 +323,7 @@ struct FinalizedCaptionRows: View, Equatable {
 struct CaptionRow: View {
     let rowID: String
     let text: String
-    let speakerID: String?
+    let speaker: SpeakerKey?
     let isVolatile: Bool
     let position: CaptionBlockPosition
     let style: CaptionRowStyle
@@ -340,10 +340,10 @@ struct CaptionRow: View {
     var body: some View {
         let _ = probe?.rowBodies += 1
         VStack(alignment: .leading, spacing: labelSpacing) {
-            if position.isBlockStart, let speakerID {
+            if position.isBlockStart, let speaker {
                 SpeakerLabel(
-                    speakerID: speakerID,
-                    name: style.speakerNames[speakerID],
+                    speaker: speaker,
+                    name: style.speakerNames[speaker],
                     captionFontSize: style.fontSize,
                     palette: style.speakerColors
                 )
@@ -360,7 +360,7 @@ struct CaptionRow: View {
         .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.bottom, position.isBlockEnd ? layoutMetrics.speakerBlockSpacing : layoutMetrics.utteranceSpacing)
-        .modifier(StickySpeakerRowReporter(rowID: rowID, speakerID: speakerID, isBlockStart: position.isBlockStart))
+        .modifier(StickySpeakerRowReporter(rowID: rowID, speaker: speaker, isBlockStart: position.isBlockStart))
     }
 
     private var labelSpacing: CGFloat {

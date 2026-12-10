@@ -24,7 +24,7 @@ final class TranscriptExportTests: XCTestCase {
                 TranscriptChunk(text: "Hi", speakerID: "2"),
             ],
             volatileCaptions: [],
-            speakerNames: ["1": "Dana"]
+            speakerNames: [SpeakerKey(scope: 0, id: "1"): "Dana"]
         )
 
         XCTAssertEqual(export.text, "[Dana] Hello\n\n[Speaker 2] Hi")

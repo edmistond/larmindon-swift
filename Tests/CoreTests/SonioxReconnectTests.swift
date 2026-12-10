@@ -58,6 +58,10 @@ final class SonioxReconnectTests: XCTestCase {
         return false
     }
 
+    private static func isNumberingRestartRestoredOrFailed(_ result: CaptionResult) -> Bool {
+        result == .speakerNumberingRestarted || isRestoredOrFailed(result)
+    }
+
     private static func isRestoredOrFailed(_ result: CaptionResult) -> Bool {
         switch result {
         case .connectionRestored, .failure: return true
@@ -85,6 +89,9 @@ final class SonioxReconnectTests: XCTestCase {
         XCTAssertEqual(flushed, .finalizedSegments([CaptionSegment(text: "Great", speakerID: "1")]))
         let interrupted = await next(&results, where: Self.isInterrupted)
         XCTAssertEqual(interrupted, .connectionInterrupted(SonioxTranscriptionSource.connectionLostMessage))
+        // A new stream numbers its speakers from scratch, and says so before restoring.
+        let renumbered = await next(&results, where: Self.isNumberingRestartRestoredOrFailed)
+        XCTAssertEqual(renumbered, .speakerNumberingRestarted)
         let restored = await next(&results, where: Self.isRestoredOrFailed)
         XCTAssertEqual(restored, .connectionRestored)
         XCTAssertEqual(transports.connectionsRequested, 2)
@@ -368,7 +375,8 @@ final class SonioxReconnectTests: XCTestCase {
         XCTAssertEqual(interrupted, .connectionInterrupted(SonioxTranscriptionSource.connectionLostMessage))
 
         await transports[1].enqueue(.text(#"{"type":"reconnected","reconnect_token":"token-2","last_request":0}"#))
-        let restored = await next(&results, where: Self.isRestoredOrFailed)
+        // The same stream keeps its speaker numbers.
+        let restored = await next(&results, where: Self.isNumberingRestartRestoredOrFailed)
         XCTAssertEqual(restored, .connectionRestored)
         let requestMessages = await transports[1].sentTextMessages
         let request = try XCTUnwrap(requestMessages.first)
@@ -420,6 +428,8 @@ final class SonioxReconnectTests: XCTestCase {
         // The new stream knows nothing of the old one, so what was final is flushed.
         let flushed = await next(&results, where: Self.isFinalized)
         XCTAssertEqual(flushed, .finalizedSegments([CaptionSegment(text: "Great", speakerID: "1")]))
+        let renumbered = await next(&results, where: Self.isNumberingRestartRestoredOrFailed)
+        XCTAssertEqual(renumbered, .speakerNumberingRestarted)
         let restored = await next(&results, where: Self.isRestoredOrFailed)
         XCTAssertEqual(restored, .connectionRestored)
         XCTAssertEqual(transports.connectionsRequested, 3)
@@ -530,6 +540,22 @@ final class CaptionSessionReconnectTests: XCTestCase {
         XCTAssertTrue(session.store.isRunning)
         XCTAssertNil(session.lastError)
         XCTAssertEqual(session.speechAnalyzerState, "Running Scripted")
+
+        await session.stop()
+    }
+
+    func testNumberingRestartStartsANewSetOfSpeakers() async {
+        let (session, source) = await runningSession()
+        source.continuation.yield(.finalizedSegments([CaptionSegment(text: "Before.", speakerID: "1")]))
+        await waitUntil { session.store.finalizedChunks.count == 1 }
+
+        source.continuation.yield(.speakerNumberingRestarted)
+        source.continuation.yield(.finalizedSegments([CaptionSegment(text: "After.", speakerID: "1")]))
+        await waitUntil { session.store.finalizedChunks.count == 2 }
+
+        let speakers = session.store.finalizedChunks.compactMap(\.speaker)
+        XCTAssertEqual(speakers.map(\.id), ["1", "1"])
+        XCTAssertNotEqual(speakers[0], speakers[1])
 
         await session.stop()
     }

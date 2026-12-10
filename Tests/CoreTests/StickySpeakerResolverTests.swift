@@ -6,7 +6,8 @@ final class StickySpeakerResolverTests: XCTestCase {
     private let band: CGFloat = 30
 
     private func row(_ minY: CGFloat, _ maxY: CGFloat, _ speaker: String?, start: Bool) -> StickySpeakerRow {
-        StickySpeakerRow(minY: minY, maxY: maxY, speakerID: speaker, isBlockStart: start)
+        StickySpeakerRow(
+            minY: minY, maxY: maxY, speaker: speaker.map { SpeakerKey(scope: 0, id: $0) }, isBlockStart: start)
     }
 
     private func resolve(_ rows: [StickySpeakerRow]) -> StickySpeakerState? {
@@ -23,11 +24,11 @@ final class StickySpeakerResolverTests: XCTestCase {
 
     func testMidTurnLineAtTopPinsItsSpeaker() {
         let state = resolve([row(80, 160, "2", start: false), row(160, 220, "2", start: false)])
-        XCTAssertEqual(state, StickySpeakerState(speakerID: "2", offset: 0))
+        XCTAssertEqual(state, StickySpeakerState(speaker: SpeakerKey(scope: 0, id: "2"), offset: 0))
     }
 
     func testTurnStartPartlyScrolledUnderIsPinned() {
-        XCTAssertEqual(resolve([row(90, 170, "1", start: true)])?.speakerID, "1")
+        XCTAssertEqual(resolve([row(90, 170, "1", start: true)])?.speaker.id, "1")
     }
 
     func testRowsWhollyAboveTheBoundaryAreIgnored() {
@@ -45,7 +46,7 @@ final class StickySpeakerResolverTests: XCTestCase {
     func testIncomingTurnPushesThePinnedLabelUp() {
         // Speaker 2's label reaches 10 pt into the band, so the band moves up by 10.
         let state = resolve([row(60, 120, "1", start: false), row(120, 200, "2", start: true)])
-        XCTAssertEqual(state, StickySpeakerState(speakerID: "1", offset: -10))
+        XCTAssertEqual(state, StickySpeakerState(speaker: SpeakerKey(scope: 0, id: "1"), offset: -10))
     }
 
     func testDistantNextTurnDoesNotPush() {
@@ -55,7 +56,7 @@ final class StickySpeakerResolverTests: XCTestCase {
 
     func testRowOrderDoesNotMatter() {
         let rows = [row(160, 220, "1", start: false), row(80, 160, "3", start: false)]
-        XCTAssertEqual(resolve(rows)?.speakerID, "3")
+        XCTAssertEqual(resolve(rows)?.speaker.id, "3")
     }
 
     func testLabelSizeHasAFloor() {

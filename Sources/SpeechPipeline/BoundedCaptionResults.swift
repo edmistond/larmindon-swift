@@ -36,7 +36,8 @@ final class BoundedCaptionResults {
             // always keeps the newest.
             case .volatile, .volatileSegments, .connectionInterrupted, .connectionRestored:
                 return true
-            case .finalized, .finalizedSegments, .failure:
+            // Losing the numbering restart would merge two streams' speakers.
+            case .finalized, .finalizedSegments, .failure, .speakerNumberingRestarted:
                 didFail = true
                 // bufferingNewest guarantees the terminal error itself is retained.
                 continuation.yield(.failure(Self.overflowMessage))

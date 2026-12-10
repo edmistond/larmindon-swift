@@ -13,6 +13,9 @@ public enum CaptionResult: Equatable, Sendable {
     /// follows.
     case connectionInterrupted(String)
     case connectionRestored
+    /// The provider moved to a new stream that numbers speakers from scratch, so its
+    /// "Speaker 2" need not be the one before. Sent before the new stream's first words.
+    case speakerNumberingRestarted
 
     /// Whether this result actually carries transcribed words.
     ///
@@ -29,7 +32,7 @@ public enum CaptionResult: Equatable, Sendable {
             return segments.contains {
                 !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             }
-        case .failure, .connectionInterrupted, .connectionRestored:
+        case .failure, .connectionInterrupted, .connectionRestored, .speakerNumberingRestarted:
             return false
         }
     }

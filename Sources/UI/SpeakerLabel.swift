@@ -10,7 +10,7 @@ import SwiftUI
 ///
 /// With a `SpeakerRenamer` in the environment, tapping the label asks for a name.
 struct SpeakerLabel: View {
-    let speakerID: String
+    let speaker: SpeakerKey
     let name: String?
     let captionFontSize: Double
     let palette: [Color]?
@@ -37,14 +37,14 @@ struct SpeakerLabel: View {
     var body: some View {
         if let renamer {
             Button {
-                renamer.editingSpeakerID = speakerID
+                renamer.editingSpeaker = speaker
             } label: {
                 text
                     .frame(maxWidth: tapsAcrossLine ? .infinity : nil, alignment: .leading)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(Self.title(for: speakerID, name: name))
+            .accessibilityLabel(Self.title(for: speaker.id, name: name))
             .accessibilityHint("Renames this speaker")
             #if os(macOS)
             .help("Rename this speaker")
@@ -55,9 +55,9 @@ struct SpeakerLabel: View {
     }
 
     private var text: some View {
-        Text(Self.title(for: speakerID, name: name))
+        Text(Self.title(for: speaker.id, name: name))
             .font(.system(size: Self.fontSize(forCaptionSize: captionFontSize), weight: .semibold))
-            .foregroundStyle(SpeakerColor.color(for: speakerID, scheme: colorScheme, customPalette: palette))
+            .foregroundStyle(SpeakerColor.color(for: speaker.id, scheme: colorScheme, customPalette: palette))
             .lineLimit(1)
     }
 }
@@ -67,7 +67,7 @@ struct SpeakerLabel: View {
 @MainActor
 @Observable
 final class SpeakerRenamer {
-    var editingSpeakerID: String?
+    var editingSpeaker: SpeakerKey?
 }
 
 extension EnvironmentValues {
@@ -110,14 +110,14 @@ enum SpeakerColor {
 struct StickySpeakerRow: Equatable {
     let minY: CGFloat
     let maxY: CGFloat
-    let speakerID: String?
+    let speaker: SpeakerKey?
     let isBlockStart: Bool
 }
 
 /// What the pinned header shows: whose turn is at the top, and how far the next turn's
 /// label has pushed it up (zero or negative).
 struct StickySpeakerState: Equatable {
-    let speakerID: String
+    let speaker: SpeakerKey
     let offset: CGFloat
 }
 
@@ -133,7 +133,7 @@ enum StickySpeakerResolver {
         bandHeight: CGFloat
     ) -> StickySpeakerState? where Rows.Element == StickySpeakerRow {
         let visible = rows.filter { $0.maxY > boundary }.sorted { $0.minY < $1.minY }
-        guard let top = visible.first, let speakerID = top.speakerID else { return nil }
+        guard let top = visible.first, let speaker = top.speaker else { return nil }
         // The turn's own label is still fully in view, so pinning a copy would show it twice.
         if top.isBlockStart && top.minY >= boundary { return nil }
 
@@ -141,7 +141,7 @@ enum StickySpeakerResolver {
         if let next = visible.dropFirst().first(where: \.isBlockStart) {
             offset = min(0, next.minY - (boundary + bandHeight))
         }
-        return StickySpeakerState(speakerID: speakerID, offset: offset)
+        return StickySpeakerState(speaker: speaker, offset: offset)
     }
 }
 
@@ -194,7 +194,7 @@ extension EnvironmentValues {
 /// Reports a caption row's position to the sticky header's tracker.
 struct StickySpeakerRowReporter: ViewModifier {
     let rowID: String
-    let speakerID: String?
+    let speaker: SpeakerKey?
     let isBlockStart: Bool
 
     @Environment(\.stickySpeakerTracker) private var tracker
@@ -219,7 +219,7 @@ struct StickySpeakerRowReporter: ViewModifier {
             row: StickySpeakerRow(
                 minY: frame.minY,
                 maxY: frame.maxY,
-                speakerID: speakerID,
+                speaker: speaker,
                 isBlockStart: isBlockStart
             )
         )
@@ -236,7 +236,7 @@ struct StickySpeakerHeader: View {
     @Environment(\.captionRenderProbe) private var probe
 
     var body: some View {
-        let _ = probe?.stickySpeakerID = tracker.state?.speakerID
+        let _ = probe?.stickySpeakerID = tracker.state?.speaker.id
         ZStack(alignment: .top) {
             // Always present, so the boundary is known before any header is shown.
             Color.clear
@@ -251,8 +251,8 @@ struct StickySpeakerHeader: View {
 
             if let state = tracker.state {
                 SpeakerLabel(
-                    speakerID: state.speakerID,
-                    name: style.speakerNames[state.speakerID],
+                    speaker: state.speaker,
+                    name: style.speakerNames[state.speaker],
                     captionFontSize: style.fontSize,
                     palette: style.speakerColors,
                     tapsAcrossLine: false

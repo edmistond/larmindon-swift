@@ -13,13 +13,13 @@ import UniformTypeIdentifiers
 public struct TranscriptExport: Transferable, Sendable {
     public let finalizedChunks: [TranscriptChunk]
     public let volatileCaptions: [VolatileCaption]
-    public let speakerNames: [String: String]
+    public let speakerNames: [SpeakerKey: String]
     public let createdAt: Date
 
     public init(
         finalizedChunks: [TranscriptChunk],
         volatileCaptions: [VolatileCaption],
-        speakerNames: [String: String] = [:],
+        speakerNames: [SpeakerKey: String] = [:],
         createdAt: Date = Date()
     ) {
         self.finalizedChunks = finalizedChunks
