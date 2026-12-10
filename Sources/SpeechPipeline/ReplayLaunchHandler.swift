@@ -75,7 +75,9 @@ struct ReplayLinkRefusal: Codable, Equatable, Sendable {
     func write(beside source: URL) throws {
         let recordingFolder = Self.replaysFolder(for: source).deletingLastPathComponent()
         var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: recordingFolder.path(percentEncoded: false), isDirectory: &isDirectory),
+        guard
+            FileManager.default.fileExists(
+                atPath: recordingFolder.path(percentEncoded: false), isDirectory: &isDirectory),
             isDirectory.boolValue
         else { return }
         let folder = Self.replaysFolder(for: source)

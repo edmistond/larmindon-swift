@@ -142,8 +142,9 @@ public struct ReplayLaunchLink: Equatable, Sendable {
 
     /// Request IDs become part of a file name, so nothing that could leave the folder.
     static func isSafeRequestID(_ id: String) -> Bool {
-        id.count <= 64 && id.unicodeScalars.allSatisfy { scalar in
-            (scalar.isASCII && CharacterSet.alphanumerics.contains(scalar)) || scalar == "-" || scalar == "_"
-        }
+        id.count <= 64
+            && id.unicodeScalars.allSatisfy { scalar in
+                (scalar.isASCII && CharacterSet.alphanumerics.contains(scalar)) || scalar == "-" || scalar == "_"
+            }
     }
 }

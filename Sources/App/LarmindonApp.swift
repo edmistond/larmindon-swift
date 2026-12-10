@@ -27,7 +27,7 @@ struct LarmindonApp: App {
                     await AudioRecordingCleanup.run()
                 }
                 #if os(macOS)
-                .onAppear { appDelegate.attach(session) }
+            .onAppear { appDelegate.attach(session) }
                 #endif
         }
         #if os(macOS)
