@@ -12,8 +12,8 @@ final class SonioxLaunchTests: XCTestCase {
 
     /// Regression for 2026-09-29: Release builds crashed the instant a Soniox session
     /// started, on the first retain of the source `CaptionSession.makeSource` returned. Goes
-    /// through the real `makeSource`, not a `sourceFactory`, because that inlined path is what
-    /// broke. It only fails when built with `-configuration Release`.
+    /// through the real `TranscriptionSourceFactory`, not a test `sourceFactory`, because that
+    /// path is what broke. It only fails when built with `-configuration Release`.
     func testStartingSonioxThroughRealSourceFactoryDoesNotCrash() async {
         for encoding in SonioxAudioEncoding.allCases {
             let session = CaptionSession(

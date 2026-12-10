@@ -86,12 +86,7 @@ public final class CaptionSession {
     private var resultTask: Task<Void, Never>?
     private var levelTask: Task<Void, Never>?
     private var captureLevelTask: Task<Void, Never>?
-    private var vadSensitivity: VADSensitivity { settings.appleSpeech.vadSensitivity }
     private var audioBufferFrameCount: Int { settings.capture.bufferFrameCount }
-    private var profanityFilterEnabled: Bool { settings.captions.profanityFilterEnabled }
-    private var sonioxAudioEncoding: SonioxAudioEncoding { settings.soniox.audioEncoding }
-    private var sonioxOpusBitRate: SonioxOpusBitRate { settings.soniox.opusBitRate }
-    private var sonioxFLACSampleRate: SonioxFLACSampleRate { settings.soniox.flacSampleRate }
     private var audioRouteRecoveryTask: Task<Void, Never>?
     /// Device the running capture was started against, so device-list churn can be told
     /// apart from the selected input actually changing.
@@ -128,6 +123,7 @@ public final class CaptionSession {
     private var transitionTask: Task<Void, Never>?
     private var transitionGeneration = 0
     private let credentialStore: any ProviderCredentialStore
+    private let providerFactory: TranscriptionSourceFactory
     private let networkPathMonitor: NetworkPathDiagnosticMonitor
     private let environmentMonitor: AppEnvironmentDiagnosticMonitor
     private let failureNotifier: any CaptionFailureNotifying
@@ -167,6 +163,10 @@ public final class CaptionSession {
         self.diagnostics = diagnostics
         self.credentialStore = credentialStore
         self.failureNotifier = failureNotifier
+        self.providerFactory = TranscriptionSourceFactory(
+            credentialStore: credentialStore,
+            diagnostics: diagnostics
+        )
         self.networkPathMonitor = NetworkPathDiagnosticMonitor(
             recorder: diagnostics
         )
@@ -759,39 +759,14 @@ public final class CaptionSession {
     private func makeSource(
         kind: TranscriptionSourceKind,
         mode: TranscriptionMode
-    ) throws -> TranscriptionSource {
+    ) throws -> any TranscriptionSource {
         if let sourceFactory { return try sourceFactory(kind, mode) }
-        switch kind {
-        case .fake:
-            return FakeTranscriptionSource()
-        case .live:
-            switch mode {
-            case .appleSpeech:
-                return LiveSpeechAnalyzerTranscriptionSource(
-                    sensitivity: vadSensitivity,
-                    inputDeviceID: routeManager.preferredInputDeviceID,
-                    profanityFilterEnabled: profanityFilterEnabled
-                )
-            case .soniox:
-                guard
-                    let key = try credentialStore.credential(
-                        for: .soniox
-                    ), !key.isEmpty
-                else {
-                    throw TranscriptionSourceError.unavailable(
-                        "Soniox API key not configured. Add it in Settings."
-                    )
-                }
-                return SonioxTranscriptionSource(
-                    apiKey: key,
-                    diagnostics: diagnostics,
-                    audioEncoding: sonioxAudioEncoding,
-                    opusBitRate: sonioxOpusBitRate,
-                    flacSampleRate: sonioxFLACSampleRate,
-                    profanityFilterEnabled: profanityFilterEnabled
-                )
-            }
-        }
+        return try providerFactory.makeSource(
+            kind: kind,
+            mode: mode,
+            settings: settings,
+            inputDeviceID: routeManager.preferredInputDeviceID
+        )
     }
 
     private func restoreMicrophoneConfigurationForCurrentInput() async throws {
@@ -1207,7 +1182,7 @@ public final class CaptionSession {
             recording: replay.name,
             startedAt: AudioRecordingMetadata.timestamp(startedAt),
             provider: mode.diagnosticProviderID,
-            providerSettings: replayProviderSettings(mode: mode),
+            providerSettings: settings.providerDiagnosticFields(for: mode),
             processing: processing.diagnosticFields,
             appVersion: info["CFBundleShortVersionString"] as? String ?? "unknown",
             appBuild: info["CFBundleVersion"] as? String ?? "unknown",
@@ -1225,24 +1200,6 @@ public final class CaptionSession {
                 await diagnostics.record(
                     category: "error", name: "replay_output_failed", fields: ["message": error.localizedDescription])
             }
-        }
-    }
-
-    /// The provider settings a replay ran with, so runs can be compared and reproduced.
-    private func replayProviderSettings(mode: TranscriptionMode) -> [String: String] {
-        switch mode {
-        case .appleSpeech:
-            return [
-                "vad_sensitivity": settings.appleSpeech.vadSensitivity.rawValue,
-                "profanity_filter": String(settings.captions.profanityFilterEnabled),
-            ]
-        case .soniox:
-            return [
-                "audio_encoding": settings.soniox.audioEncoding.rawValue,
-                "opus_bit_rate": String(settings.soniox.opusBitRate.rawValue),
-                "flac_sample_rate": String(settings.soniox.flacSampleRate.rawValue),
-                "profanity_filter": String(settings.captions.profanityFilterEnabled),
-            ]
         }
     }
 
