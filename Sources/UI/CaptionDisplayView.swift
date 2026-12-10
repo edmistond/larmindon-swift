@@ -15,10 +15,17 @@ public struct CaptionDisplayView: View {
     /// Backs the pinned speaker header so text scrolling beneath it doesn't show through.
     /// Nil uses the system background.
     public let backgroundColor: Color?
+    /// Names the user gave speakers, by speaker ID, shown in place of "Speaker N".
+    public let speakerNames: [String: String]
+    /// Saves a speaker's name; an empty name means "Speaker N" again. Nil leaves the
+    /// labels untappable.
+    public let onRenameSpeaker: ((_ speakerID: String, _ name: String) -> Void)?
 
     @State private var scrollState: CaptionScrollState
     @State private var scrollPosition = ScrollPosition(edge: .top)
     @State private var stickySpeaker = StickySpeakerTracker()
+    @State private var speakerRenamer = SpeakerRenamer()
+    @State private var speakerNameDraft = ""
 
     // Volatile text stays nearly as bright as finalized text. It is the newest and most
     // urgent content on screen, so dimming it the way `.secondary` does made it the least
@@ -29,7 +36,12 @@ public struct CaptionDisplayView: View {
     private var layoutMetrics: CaptionLayoutMetrics { CaptionLayoutMetrics(fontSize: CGFloat(fontSize)) }
 
     private var rowStyle: CaptionRowStyle {
-        CaptionRowStyle(fontSize: fontSize, textColor: textColor, speakerColors: speakerColors)
+        CaptionRowStyle(
+            fontSize: fontSize,
+            textColor: textColor,
+            speakerColors: speakerColors,
+            speakerNames: speakerNames
+        )
     }
 
     public init(
@@ -38,7 +50,9 @@ public struct CaptionDisplayView: View {
         fontSize: Double,
         textColor: Color? = nil,
         speakerColors: [Color]? = nil,
-        backgroundColor: Color? = nil
+        backgroundColor: Color? = nil,
+        speakerNames: [String: String] = [:],
+        onRenameSpeaker: ((_ speakerID: String, _ name: String) -> Void)? = nil
     ) {
         self.finalizedChunks = finalizedChunks
         self.volatileCaptions = volatileCaptions
@@ -47,6 +61,8 @@ public struct CaptionDisplayView: View {
         self.textColor = textColor
         self.speakerColors = speakerColors
         self.backgroundColor = backgroundColor
+        self.speakerNames = speakerNames
+        self.onRenameSpeaker = onRenameSpeaker
     }
 
     /// Convenience for previews and callers that already hold combined lines.
@@ -155,7 +171,44 @@ public struct CaptionDisplayView: View {
                 scrollPosition.scrollTo(edge: request.target == .top ? .top : .bottom)
             }
         }
+        .alert(
+            renamePromptTitle,
+            isPresented: isRenamingSpeaker,
+            presenting: speakerRenamer.editingSpeakerID
+        ) { speakerID in
+            TextField("Name", text: $speakerNameDraft)
+            Button("Save") {
+                onRenameSpeaker?(speakerID, speakerNameDraft)
+            }
+            .keyboardShortcut(.defaultAction)
+            if speakerNames[speakerID] != nil {
+                Button("Reset to \"\(SpeakerLabel.title(for: speakerID))\"") {
+                    onRenameSpeaker?(speakerID, "")
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Shown in the captions and the copied transcript until you clear them.")
+        }
+        .onChange(of: speakerRenamer.editingSpeakerID) { _, speakerID in
+            guard let speakerID else { return }
+            speakerNameDraft = speakerNames[speakerID] ?? ""
+        }
+        // Here rather than on the scroll view, so the pinned header's label gets it too.
+        .environment(\.speakerRenamer, onRenameSpeaker == nil ? nil : speakerRenamer)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var isRenamingSpeaker: Binding<Bool> {
+        Binding(
+            get: { speakerRenamer.editingSpeakerID != nil },
+            set: { if !$0 { speakerRenamer.editingSpeakerID = nil } }
+        )
+    }
+
+    private var renamePromptTitle: String {
+        guard let speakerID = speakerRenamer.editingSpeakerID else { return "" }
+        return "Name \(SpeakerLabel.title(for: speakerID, name: speakerNames[speakerID]))"
     }
 
     private var scrollRequest: CaptionScrollRequest? {
@@ -207,6 +260,7 @@ struct CaptionRowStyle: Equatable {
     let fontSize: Double
     let textColor: Color?
     let speakerColors: [Color]?
+    let speakerNames: [String: String]
 }
 
 /// The finalized lines, as a view SwiftUI can skip.
@@ -287,7 +341,12 @@ struct CaptionRow: View {
         let _ = probe?.rowBodies += 1
         VStack(alignment: .leading, spacing: labelSpacing) {
             if position.isBlockStart, let speakerID {
-                SpeakerLabel(speakerID: speakerID, captionFontSize: style.fontSize, palette: style.speakerColors)
+                SpeakerLabel(
+                    speakerID: speakerID,
+                    name: style.speakerNames[speakerID],
+                    captionFontSize: style.fontSize,
+                    palette: style.speakerColors
+                )
             }
             Text(AttributedString(text))
                 .foregroundStyle(

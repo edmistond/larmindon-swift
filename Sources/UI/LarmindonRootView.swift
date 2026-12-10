@@ -560,7 +560,11 @@ private struct CaptionArea: View {
                 fontSize: fontSize,
                 textColor: textColor,
                 speakerColors: speakerColors,
-                backgroundColor: backgroundColor
+                backgroundColor: backgroundColor,
+                speakerNames: session.store.speakerNames,
+                onRenameSpeaker: { speakerID, name in
+                    session.store.renameSpeaker(speakerID, to: name)
+                }
             )
             .overlay(alignment: .bottom) {
                 ClearUndoToast(session: session, accent: accent)

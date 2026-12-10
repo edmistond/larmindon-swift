@@ -13,15 +13,18 @@ import UniformTypeIdentifiers
 public struct TranscriptExport: Transferable, Sendable {
     public let finalizedChunks: [TranscriptChunk]
     public let volatileCaptions: [VolatileCaption]
+    public let speakerNames: [String: String]
     public let createdAt: Date
 
     public init(
         finalizedChunks: [TranscriptChunk],
         volatileCaptions: [VolatileCaption],
+        speakerNames: [String: String] = [:],
         createdAt: Date = Date()
     ) {
         self.finalizedChunks = finalizedChunks
         self.volatileCaptions = volatileCaptions
+        self.speakerNames = speakerNames
         self.createdAt = createdAt
     }
 
@@ -30,6 +33,7 @@ public struct TranscriptExport: Transferable, Sendable {
         self.init(
             finalizedChunks: store.finalizedChunks,
             volatileCaptions: store.volatileCaptions,
+            speakerNames: store.speakerNames,
             createdAt: createdAt
         )
     }
@@ -38,12 +42,14 @@ public struct TranscriptExport: Transferable, Sendable {
         finalizedChunks.isEmpty && volatileCaptions.isEmpty
     }
 
-    /// Same rendering as `CaptionStore.fullTranscript`, `[Speaker N]` markers included when
-    /// the provider reports speakers, so the file matches what "Copy Full Transcript" gives.
+    /// Same rendering as `CaptionStore.fullTranscript`, `[Speaker N]` markers (or the names
+    /// the user gave) included when the provider reports speakers, so the file matches what
+    /// "Copy Full Transcript" gives.
     public var text: String {
         CaptionStore.transcript(
             for: finalizedChunks.map(CaptionLine.finalized)
-                + volatileCaptions.map(CaptionLine.volatile)
+                + volatileCaptions.map(CaptionLine.volatile),
+            speakerNames: speakerNames
         )
     }
 

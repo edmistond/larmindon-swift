@@ -140,6 +140,45 @@ final class CaptionStoreTests: XCTestCase {
         )
     }
 
+    func testRenamedSpeakerIsMarkedByNameInTranscript() {
+        let store = CaptionStore()
+        store.appendFinalized([
+            CaptionSegment(text: "Question?", speakerID: "1"),
+            CaptionSegment(text: "Answer.", speakerID: "2"),
+        ])
+
+        store.renameSpeaker("2", to: "  Dana ")
+
+        XCTAssertEqual(store.speakerNames, ["2": "Dana"])
+        XCTAssertEqual(
+            store.fullTranscript,
+            """
+            [Speaker 1] Question?
+
+            [Dana] Answer.
+            """
+        )
+    }
+
+    func testEmptyNameRevertsToNumberedSpeaker() {
+        let store = CaptionStore()
+        store.renameSpeaker("2", to: "Dana")
+
+        store.renameSpeaker("2", to: "   ")
+
+        XCTAssertTrue(store.speakerNames.isEmpty)
+    }
+
+    func testClearForgetsSpeakerNames() {
+        let store = CaptionStore()
+        store.appendFinalized([CaptionSegment(text: "Hi.", speakerID: "1")])
+        store.renameSpeaker("1", to: "Dana")
+
+        store.clear()
+
+        XCTAssertTrue(store.speakerNames.isEmpty)
+    }
+
     func testTranscriptWithoutSpeakersStaysUnlabelled() {
         let store = CaptionStore()
 

@@ -1,17 +1,26 @@
 import Observation
 import SwiftUI
 
-/// "Speaker 2", in the speaker's palette color. Shown at the start of each speaker turn and,
-/// once that turn's own label has scrolled off, pinned at the top of the caption area.
+/// "Speaker 2", or the name the user gave that speaker, in the speaker's palette color.
+/// Shown at the start of each speaker turn and, once that turn's own label has scrolled
+/// off, pinned at the top of the caption area.
 ///
 /// Color tells speakers apart at a glance; the label replaces the old bars because a bar
 /// says "someone else" but not who, and only while two colors are on screen together.
+///
+/// With a `SpeakerRenamer` in the environment, tapping the label asks for a name.
 struct SpeakerLabel: View {
     let speakerID: String
+    let name: String?
     let captionFontSize: Double
     let palette: [Color]?
+    /// Lets the rest of the label's line take the tap too, since the label is small. Off
+    /// for the pinned copy, which sits outside the scroll view: there, a wide tap target
+    /// would swallow drags that should scroll the captions.
+    var tapsAcrossLine = true
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.speakerRenamer) private var renamer
 
     /// Smaller than the caption so it doesn't compete with what was said, but never so
     /// small it stops being readable at the smallest caption setting.
@@ -19,17 +28,50 @@ struct SpeakerLabel: View {
         max(13, CGFloat(captionSize) * 0.6)
     }
 
-    /// Matches the `[Speaker N]` markers in the copied transcript.
-    static func title(for speakerID: String) -> String {
-        "Speaker \(speakerID)"
+    /// The user's name for the speaker, else "Speaker N", which matches the `[Speaker N]`
+    /// markers in the copied transcript.
+    static func title(for speakerID: String, name: String? = nil) -> String {
+        name ?? "Speaker \(speakerID)"
     }
 
     var body: some View {
-        Text(Self.title(for: speakerID))
+        if let renamer {
+            Button {
+                renamer.editingSpeakerID = speakerID
+            } label: {
+                text
+                    .frame(maxWidth: tapsAcrossLine ? .infinity : nil, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Self.title(for: speakerID, name: name))
+            .accessibilityHint("Renames this speaker")
+            #if os(macOS)
+            .help("Rename this speaker")
+            #endif
+        } else {
+            text
+        }
+    }
+
+    private var text: some View {
+        Text(Self.title(for: speakerID, name: name))
             .font(.system(size: Self.fontSize(forCaptionSize: captionFontSize), weight: .semibold))
             .foregroundStyle(SpeakerColor.color(for: speakerID, scheme: colorScheme, customPalette: palette))
             .lineLimit(1)
     }
+}
+
+/// Which speaker the rename prompt is for. Labels only write to it, so a tap doesn't
+/// make every row depend on it; the caption view reads it to present the prompt.
+@MainActor
+@Observable
+final class SpeakerRenamer {
+    var editingSpeakerID: String?
+}
+
+extension EnvironmentValues {
+    @Entry var speakerRenamer: SpeakerRenamer?
 }
 
 enum SpeakerColor {
@@ -200,6 +242,7 @@ struct StickySpeakerHeader: View {
             Color.clear
                 .frame(height: 0)
                 .frame(maxWidth: .infinity)
+                .allowsHitTesting(false)
                 .onGeometryChange(for: CGFloat.self) {
                     $0.frame(in: .global).minY
                 } action: {
@@ -209,14 +252,21 @@ struct StickySpeakerHeader: View {
             if let state = tracker.state {
                 SpeakerLabel(
                     speakerID: state.speakerID,
+                    name: style.speakerNames[state.speakerID],
                     captionFontSize: style.fontSize,
-                    palette: style.speakerColors
+                    palette: style.speakerColors,
+                    tapsAcrossLine: false
                 )
                 // Same leading edge as the inline label: list padding plus row padding.
                 .padding(.horizontal, 24)
                 .padding(.vertical, Self.verticalPadding(forCaptionSize: style.fontSize))
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(background.map(AnyShapeStyle.init) ?? AnyShapeStyle(.background))
+                .background {
+                    // Only the label takes taps; a drag on the rest of the band still scrolls.
+                    Rectangle()
+                        .fill(background.map(AnyShapeStyle.init) ?? AnyShapeStyle(.background))
+                        .allowsHitTesting(false)
+                }
                 .onGeometryChange(for: CGFloat.self) {
                     $0.size.height
                 } action: {
@@ -227,7 +277,7 @@ struct StickySpeakerHeader: View {
         }
         // The push-up moves the band toward the toolbar; cut it off at the boundary instead.
         .clipped()
-        .allowsHitTesting(false)
+        // The inline label at the turn's start is the one VoiceOver reads.
         .accessibilityHidden(true)
     }
 

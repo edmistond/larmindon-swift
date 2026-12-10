@@ -62,5 +62,6 @@ final class StickySpeakerResolverTests: XCTestCase {
         XCTAssertEqual(SpeakerLabel.fontSize(forCaptionSize: 35), 21, accuracy: 0.001)
         XCTAssertEqual(SpeakerLabel.fontSize(forCaptionSize: 20), 13)
         XCTAssertEqual(SpeakerLabel.title(for: "2"), "Speaker 2")
+        XCTAssertEqual(SpeakerLabel.title(for: "2", name: "Dana"), "Dana")
     }
 }

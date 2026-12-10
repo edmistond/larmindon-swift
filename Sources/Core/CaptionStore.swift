@@ -6,6 +6,10 @@ import Observation
 public final class CaptionStore {
     public private(set) var finalizedChunks: [TranscriptChunk]
     public private(set) var volatileCaptions: [VolatileCaption]
+    /// Names the user gave speakers, keyed by provider speaker ID. They belong to the
+    /// transcript rather than to one Start, so they outlive Stop/Start just as the lines do,
+    /// and go when Clear empties the transcript.
+    public private(set) var speakerNames: [String: String] = [:]
     public var isRunning: Bool
 
     public init(
@@ -31,6 +35,21 @@ public final class CaptionStore {
     public func clear() {
         finalizedChunks.removeAll()
         volatileCaptions.removeAll()
+        speakerNames.removeAll()
+    }
+
+    /// Names a speaker, or with an empty name goes back to "Speaker N".
+    public func renameSpeaker(_ speakerID: String, to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let next: String? = trimmed.isEmpty ? nil : trimmed
+        guard speakerNames[speakerID] != next else { return }
+        speakerNames[speakerID] = next
+    }
+
+    /// Puts back names removed by `clear()`. A speaker named again since keeps the newer name.
+    public func restoreClearedSpeakerNames(_ names: [String: String]) {
+        guard !names.isEmpty else { return }
+        speakerNames.merge(names) { current, _ in current }
     }
 
     /// Puts chunks removed by `clear()` back at the start of the transcript, ahead of
@@ -77,23 +96,27 @@ public final class CaptionStore {
     }
 
     public var fullFinalizedTranscript: String {
-        Self.transcript(for: finalizedChunks.map(CaptionLine.finalized))
+        Self.transcript(for: finalizedChunks.map(CaptionLine.finalized), speakerNames: speakerNames)
     }
 
     public var fullTranscript: String {
-        Self.transcript(for: visibleCaptionLines())
+        Self.transcript(for: visibleCaptionLines(), speakerNames: speakerNames)
     }
 
     /// Renders lines as plain text for copying into an editor, marking each run of
     /// consecutive lines from one speaker with a `[Speaker N]` prefix and separating runs
     /// with a blank line. The marker is searchable, which is the point: the transcript gets
-    /// pasted somewhere with better search than this app has.
+    /// pasted somewhere with better search than this app has. A speaker the user named is
+    /// marked with that name instead, `[Alice]`.
     ///
     /// On-device transcription reports no speaker at all, so every line falls into a single
     /// unlabelled run and the output stays a plain newline-joined transcript.
     ///
     /// Nonisolated so an export can render off the main actor from a snapshot of the lines.
-    public nonisolated static func transcript(for lines: [CaptionLine]) -> String {
+    public nonisolated static func transcript(
+        for lines: [CaptionLine],
+        speakerNames: [String: String] = [:]
+    ) -> String {
         var blocks: [String] = []
         var blockLines: [String] = []
         var blockSpeakerID: String?
@@ -103,7 +126,8 @@ public final class CaptionStore {
             guard !blockLines.isEmpty else { return }
             let body = blockLines.joined(separator: "\n")
             if let blockSpeakerID {
-                blocks.append("[Speaker \(blockSpeakerID)] \(body)")
+                let title = speakerNames[blockSpeakerID] ?? "Speaker \(blockSpeakerID)"
+                blocks.append("[\(title)] \(body)")
             } else {
                 blocks.append(body)
             }

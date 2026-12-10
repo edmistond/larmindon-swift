@@ -122,6 +122,7 @@ public final class CaptionSession {
     /// expires, or another Clear replaces it.
     public private(set) var canUndoClear = false
     private var clearedChunks: [TranscriptChunk] = []
+    private var clearedSpeakerNames: [String: String] = [:]
     @ObservationIgnored
     private(set) var clearUndoExpiryTask: Task<Void, Never>?
     private var transitionTask: Task<Void, Never>?
@@ -621,6 +622,7 @@ public final class CaptionSession {
     /// and will resend that text.
     public func clear() {
         let cleared = store.finalizedChunks
+        let clearedNames = store.speakerNames
         store.clear()
         lastVolatileResult = ""
 
@@ -632,6 +634,7 @@ public final class CaptionSession {
         }
 
         clearedChunks = cleared
+        clearedSpeakerNames = clearedNames
         setCanUndoClear(true)
         let chunkCount = cleared.count
         Task { @MainActor [weak self] in
@@ -654,8 +657,10 @@ public final class CaptionSession {
     public func undoClear() {
         guard canUndoClear else { return }
         let restored = clearedChunks
+        let restoredNames = clearedSpeakerNames
         discardClearedChunks()
         store.restoreCleared(restored)
+        store.restoreClearedSpeakerNames(restoredNames)
 
         let chunkCount = restored.count
         Task { @MainActor [weak self] in
@@ -671,6 +676,7 @@ public final class CaptionSession {
         clearUndoExpiryTask?.cancel()
         clearUndoExpiryTask = nil
         clearedChunks = []
+        clearedSpeakerNames = [:]
         setCanUndoClear(false)
     }
 

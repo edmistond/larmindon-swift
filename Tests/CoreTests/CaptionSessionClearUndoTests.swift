@@ -44,6 +44,20 @@ final class CaptionSessionClearUndoTests: XCTestCase {
         XCTAssertFalse(session.canUndoClear)
     }
 
+    func testUndoRestoresSpeakerNamesWithoutOverwritingNewerOnes() {
+        let session = makeSession()
+        session.store.appendFinalized([CaptionSegment(text: "Hi.", speakerID: "1")])
+        session.store.renameSpeaker("1", to: "Dana")
+        session.store.renameSpeaker("2", to: "Lee")
+        session.clear()
+        XCTAssertTrue(session.store.speakerNames.isEmpty)
+        session.store.renameSpeaker("2", to: "Sam")
+
+        session.undoClear()
+
+        XCTAssertEqual(session.store.speakerNames, ["1": "Dana", "2": "Sam"])
+    }
+
     func testUndoDoesNotRestoreVolatileTail() {
         let session = makeSession()
         session.store.appendFinalized("first")

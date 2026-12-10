@@ -17,6 +17,19 @@ final class TranscriptExportTests: XCTestCase {
         XCTAssertTrue(TranscriptExport(finalizedChunks: [], volatileCaptions: []).isEmpty)
     }
 
+    func testTextUsesSpeakerNames() {
+        let export = TranscriptExport(
+            finalizedChunks: [
+                TranscriptChunk(text: "Hello", speakerID: "1"),
+                TranscriptChunk(text: "Hi", speakerID: "2"),
+            ],
+            volatileCaptions: [],
+            speakerNames: ["1": "Dana"]
+        )
+
+        XCTAssertEqual(export.text, "[Dana] Hello\n\n[Speaker 2] Hi")
+    }
+
     func testFileNameIsSortableAndFileSystemSafe() {
         var components = DateComponents()
         components.year = 2026
