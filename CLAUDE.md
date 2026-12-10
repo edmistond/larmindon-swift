@@ -69,8 +69,8 @@ For macOS use `-scheme Larmindon-macOS`. If `Project.swift` changes, regenerate 
 ## Architecture notes
 
 - **Settings** persist via SwiftUI `@AppStorage` (UserDefaults). Every key and default lives
-  beside its type in `Sources/Core/UserPreferences.swift`; views use those constants, never
-  string literals.
+  beside its type in `Sources/Core/UserPreferences.swift` (appearance in
+  `ThemePreferences.swift` beside it); views use those constants, never string literals.
 - **Session settings take effect at Start**, not live. `LarmindonRootView` calls
   `session.startIfIdle(kind:settings: .load())`; `SessionSettings`
   (`Sources/Core/SessionSettings.swift`) reads one snapshot from UserDefaults, grouped as
