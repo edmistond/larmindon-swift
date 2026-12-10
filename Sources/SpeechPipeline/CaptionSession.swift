@@ -132,14 +132,10 @@ public final class CaptionSession {
     private let failureNotifier: any CaptionFailureNotifying
 
     #if os(iOS)
-    /// Captured when an interruption begins, because by the time it ends the session has
-    /// already been torn down and `store.isRunning` can no longer answer "were we supposed
-    /// to be captioning?". Without it, a call ending after the user had stopped captions
-    /// would start recording on its own.
-    private var wasRunningBeforeInterruption = false
-    private var interruptionAttempt = 0
     @ObservationIgnored
-    private(set) var interruptionRecoveryTask: Task<Void, Never>?
+    private let interruptionRecovery = InterruptionRecovery()
+    /// The pending restart after an interruption, if any. Tests await it.
+    var interruptionRecoveryTask: Task<Void, Never>? { interruptionRecovery.task }
     private var didPrepareFailureNotifier = false
     #endif
 
@@ -207,6 +203,11 @@ public final class CaptionSession {
         #endif
 
         #if os(iOS)
+        interruptionRecovery.actions = InterruptionRecovery.Actions(
+            restart: { [weak self] in await self?.restartAfterInterruption() ?? false },
+            recovered: { [weak self] attempt in await self?.interruptionRecovered(onAttempt: attempt) },
+            gaveUp: { [weak self] reason in self?.interruptionRecoveryGaveUp(reason) }
+        )
         routeManager.onAudioInterruption = { [weak self] event in
             self?.handleAudioInterruption(event)
         }
@@ -493,10 +494,7 @@ public final class CaptionSession {
     }
 
     private func cancelInterruptionRecovery() {
-        interruptionRecoveryTask?.cancel()
-        interruptionRecoveryTask = nil
-        wasRunningBeforeInterruption = false
-        interruptionAttempt = 0
+        interruptionRecovery.cancel()
         isInterrupted = false
     }
     #endif
@@ -1296,127 +1294,67 @@ public final class CaptionSession {
     /// media server restarting.
     ///
     /// Mirrors the macOS `handleAudioInputAvailabilityChange` below: the route manager
-    /// reports, `AudioInterruptionPolicy` decides, and this executes. Nothing here inspects
-    /// `AVAudioSession` — that is what keeps the decision testable.
+    /// reports, `AudioInterruptionPolicy` decides, `InterruptionRecovery` schedules, and this
+    /// shows the result. Nothing here inspects `AVAudioSession`, which keeps it testable.
     private func handleAudioInterruption(_ event: AudioInterruptionEvent) {
         switch event {
         case .began:
-            // Latch it now. `store.isRunning` is still true at this instant; after the
-            // teardown it isn't, and the resume decision would read the wrong answer.
-            wasRunningBeforeInterruption = store.isRunning
             if store.isRunning {
                 phase = .interrupted
                 isInterrupted = true
             }
-
         case .mediaServicesReset:
-            // A reset arrives on its own — there is no `.began` to pair with it. Reading
-            // only the latched flag here would leave a media-server restart permanently
-            // unrecovered, since the flag is still false. It can also land *during* an
-            // existing interruption, so neither source of truth alone is enough.
-            wasRunningBeforeInterruption = store.isRunning || wasRunningBeforeInterruption
-            if wasRunningBeforeInterruption {
+            if store.isRunning || interruptionRecovery.wasRunning {
                 isInterrupted = true
             }
-
         case .ended:
             break
         }
 
-        let decision = AudioInterruptionPolicy.decision(
-            for: event,
-            wasRunning: wasRunningBeforeInterruption,
-            attempt: interruptionAttempt
+        let decision = interruptionRecovery.receive(event, sessionIsRunning: store.isRunning)
+        let fields = [
+            "event": event.diagnosticID,
+            "was_running": String(interruptionRecovery.wasRunning),
+            "attempt": String(interruptionRecovery.attempt),
+            "decision": decision.diagnosticID,
+        ]
+        Task { @MainActor [diagnostics] in
+            await diagnostics.record(category: "audio_route", name: "audio_interruption", fields: fields)
+        }
+
+        interruptionRecovery.apply(decision, delay: delay)
+    }
+
+    private func interruptionRecovered(onAttempt attempt: Int) async {
+        isInterrupted = false
+        await diagnostics.record(
+            category: "state",
+            name: "audio_interruption_recovered",
+            fields: ["attempt": String(attempt)]
         )
+    }
+
+    private func interruptionRecoveryGaveUp(_ reason: AudioInterruptionFailureReason) {
+        // Stop the status first, so clearing the interruption lands on Stopped rather than
+        // briefly on whatever the dead capture last implied.
+        markCaptureStopped()
+        isInterrupted = false
+        notice = SessionNotice(.interruption, reason.message)
+        phase = .failed
 
         Task { @MainActor [weak self] in
-            await self?.diagnostics.record(
-                category: "audio_route",
-                name: "audio_interruption",
-                fields: [
-                    "event": Self.diagnosticID(for: event),
-                    "was_running": String(self?.wasRunningBeforeInterruption ?? false),
-                    "attempt": String(self?.interruptionAttempt ?? 0),
-                    "decision": Self.diagnosticID(for: decision),
-                ]
+            guard let self else { return }
+            await stopActive(cancelAudioRouteRecovery: true)
+            await diagnostics.record(
+                category: "error",
+                name: "audio_interruption_unrecoverable",
+                fields: ["reason": reason.diagnosticID]
             )
-        }
-
-        apply(decision)
-    }
-
-    private func apply(_ decision: AudioInterruptionPolicy.Decision) {
-        switch decision {
-        case .hold:
-            return
-
-        case .restart:
-            scheduleInterruptionRecovery(after: nil)
-
-        case .retry(let delay):
-            scheduleInterruptionRecovery(after: delay)
-
-        case .giveUp(let reason):
-            interruptionRecoveryTask?.cancel()
-            interruptionRecoveryTask = nil
-            wasRunningBeforeInterruption = false
-            interruptionAttempt = 0
-            // Stop the status first, so clearing the interruption lands on Stopped rather
-            // than briefly on whatever the dead capture last implied.
-            markCaptureStopped()
-            isInterrupted = false
-            notice = SessionNotice(.interruption, reason.message)
-            phase = .failed
-
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                await stopActive(cancelAudioRouteRecovery: true)
-                await diagnostics.record(
-                    category: "error",
-                    name: "audio_interruption_unrecoverable",
-                    fields: ["reason": reason.diagnosticID]
-                )
-                // The whole point of the feature is that the user is in another app when
-                // this happens, so `lastError` alone would go unread. Only give-up posts —
-                // one banner per transient blip during a phone call would train them to be
-                // swiped away unread, which is worse than sending none.
-                await failureNotifier.notifyCaptionsStopped(message: reason.message)
-            }
-        }
-    }
-
-    private func scheduleInterruptionRecovery(after delay: Duration?) {
-        interruptionRecoveryTask?.cancel()
-        interruptionRecoveryTask = Task { @MainActor [weak self, scheduler = self.delay] in
-            if let delay {
-                try? await scheduler.sleep(delay)
-            }
-            guard let self, !Task.isCancelled else { return }
-
-            interruptionAttempt += 1
-            let succeeded = await restartAfterInterruption()
-            guard !Task.isCancelled else { return }
-
-            if succeeded {
-                let recoveredOnAttempt = interruptionAttempt
-                wasRunningBeforeInterruption = false
-                interruptionAttempt = 0
-                isInterrupted = false
-                await diagnostics.record(
-                    category: "state",
-                    name: "audio_interruption_recovered",
-                    fields: ["attempt": String(recoveredOnAttempt)]
-                )
-                return
-            }
-
-            // Reactivating commonly fails for a moment while the interrupting app finishes
-            // letting go of the session, so a single attempt gives up far too early.
-            apply(
-                AudioInterruptionPolicy.decisionAfterFailedRestart(
-                    attempt: interruptionAttempt
-                )
-            )
+            // The whole point of the feature is that the user is in another app when this
+            // happens, so `lastError` alone would go unread. Only give-up posts: one banner
+            // per transient blip during a phone call would train them to be swiped away
+            // unread, which is worse than sending none.
+            await failureNotifier.notifyCaptionsStopped(message: reason.message)
         }
     }
 
@@ -1437,32 +1375,6 @@ public final class CaptionSession {
         )
 
         return store.isRunning && activeMode != nil
-    }
-
-    private static func diagnosticID(for event: AudioInterruptionEvent) -> String {
-        switch event {
-        case .began:
-            return "began"
-        case .ended(let shouldResume):
-            return shouldResume ? "ended_should_resume" : "ended_no_resume"
-        case .mediaServicesReset:
-            return "media_services_reset"
-        }
-    }
-
-    private static func diagnosticID(
-        for decision: AudioInterruptionPolicy.Decision
-    ) -> String {
-        switch decision {
-        case .hold:
-            return "hold"
-        case .restart:
-            return "restart"
-        case .retry(let delay):
-            return "retry_\(delay)"
-        case .giveUp(let reason):
-            return "give_up_\(reason.diagnosticID)"
-        }
     }
     #endif
 
