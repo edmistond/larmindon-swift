@@ -164,7 +164,7 @@
           <li><a href="#references">Evidence &amp; references</a></li>
         </ol>
       </nav>
-      <p class="rail-note">Phases 01–02 implemented.<br>Phase G implemented; G5 awaiting device check.<br>03A implemented.<br>04E LocalVQE implemented; see Resume here.<br>Remaining phases are proposed.<br><br>Self-contained · works offline · print styles included</p>
+      <p class="rail-note">Phases 01–02 implemented.<br>Phase G implemented; G5 awaiting device check.<br>03A implemented.<br>05A implemented, awaiting device check.<br>04E LocalVQE implemented; see Resume here.<br>Remaining phases are proposed.<br><br>Self-contained · works offline · print styles included</p>
     </aside>
 
     <main id="main">
@@ -645,8 +645,9 @@
         <h2 id="phase-5-title">Make the stable architecture visible.</h2>
         <p class="dependency">Prerequisites: extract logical responsibilities first. Small documentation/UI tasks can happen earlier; build-target splitting should follow the stable seams.</p>
         <article class="work" id="task-5a">
-          <span class="work-id">05A · Smaller orchestration and views</span>
+          <span class="work-id">05A · Smaller orchestration and views · Implemented, awaiting device check</span>
           <h3>Give existing responsibilities a home.</h3>
+          <p class="evidence"><strong>Implemented</strong> 10 December 2026, one commit per extraction. <code>CaptionSession</code> (1563 → 1415 lines) hands provider construction to <code>TranscriptionSourceFactory</code> (<code>ef3546d</code>), per-input microphone persistence to an injectable <code>MicrophoneConfigurationStore</code> (<code>0ea946e</code>), and iOS interruption scheduling to <code>InterruptionRecovery</code> (<code>35ac0b3</code>); it keeps the published state, the generation guards, and local-stop serialization. Theme and palette moved to <code>ThemePreferences.swift</code> (<code>f4de72a</code>). The Microphone panel's diagnostic export and pattern diagram got their own views (<code>51e2fd5</code>) and its draft rules a tested <code>MicrophoneConfigurationDraft</code> (<code>59ee944</code>). Each new type has its own tests; the full local gate passes. <strong>Device check (iPhone):</strong> a phone call mid-session resumes captions afterward; the Microphone panel's position/pattern pickers and Apply behave as before; Prepare Diagnostic Bundle still shares. Not done: the silent-capture watchdog and capture-status ticker stay in <code>CaptionSession</code>, where they share the generation guard; <code>LarmindonRootView</code> was not split.</p>
           <p>Move provider construction, microphone-configuration persistence, and watchdog/recovery scheduling out of <code>CaptionSession</code>. Retain it as the app-facing coordinator and preserve the generation guards and local-stop serialization.</p>
           <p>Separate theme/palette presentation from provider and capture configuration in <code>UserPreferences.swift</code>. Extract microphone draft state, diagnostic export, and cohesive view sections where doing so improves ownership and testability. Use <code>CaptionScrollState</code> and <code>AudioInterruptionPolicy</code> as local examples of small policy boundaries.</p>
           <p class="acceptance"><strong>Acceptance:</strong> startup responsibilities can be tested independently; settings and UI behavior remain stable; extraction reduces coupling rather than merely distributing one large type across extension files.</p>
